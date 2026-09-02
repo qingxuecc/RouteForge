@@ -1,0 +1,294 @@
+# RouteForge 详细设计（MVP）
+
+> 版本：0.1  
+> 依据：`ROUTEFORGE_PROJECT_PLAN.md`  
+> 范围：Debian 13 + NetworkManager 的单 WAN、单 LAN IPv4 路由器；Vue 3 + TypeScript Web UI。
+
+## 1. 设计目标与边界
+
+RouteForge 是 Linux 原生网络组件的控制平面。它保存期望状态、生成变更计划，并以可确认、可回滚的事务安全地调用 NetworkManager、nftables、dnsmasq 和 systemd。它不替换这些组件，也不接管 Docker 的规则表。
+
+MVP 只有一个生效 WAN，但可以发现并纳管多个物理接口。WAN 的持久化引用是 RouteForge 的接口 UUID，绝不以 `enp2s0` 一类易变的 Linux 接口名称为主键。
+
+### 1.1 运行前提
+
+- 主机由 NetworkManager 管理网络；RouteForge 启动前检测并拒绝与 systemd-networkd、ifupdown 对同一接口的冲突管理。
+- nftables 可用，且不存在 firewalld/ufw 作为活跃主防火墙控制面。
+- dnsmasq 和 systemd 可用；Docker 可选。
+- API 默认监听 Unix socket 与 LAN 地址，WAN 监听需独立、显式配置。
+
+### 1.2 资源所有权
+
+| 资源 | RouteForge 行为 | 禁止行为 |
+|---|---|---|
+| NetworkManager profile | 仅创建/修改带 `routeforge:` 标记的 profile | 修改外部 profile 或以接口名猜测其归属 |
+| nftables | 仅原子替换 `routeforge_filter` 与 `routeforge_nat` 表 | `flush ruleset`、删除 Docker 表或链 |
+| dnsmasq | 仅写入独立 include 文件 | 覆盖主配置或其他 include |
+| sysctl | 仅管理 `net.ipv4.ip_forward` 的专属 drop-in | 覆盖无关内核参数 |
+| Docker | 只读发现网络、容器和 published ports | 重建 Docker 网络、重写 Docker 规则 |
+
+## 2. 组件与调用关系
+
+~~~text
+Vue 3 SPA / CLI
+       │ HTTPS 或 Unix socket
+       ▼
+HTTP API ── Auth / RBAC / If-Match
+       ▼
+Application service
+ ├─ Config repository (SQLite)
+ ├─ Discovery service
+ ├─ Validator ── Planner
+ └─ ChangeSet transaction
+       ├─ NetworkBackend      → NetworkManager D-Bus
+       ├─ FirewallBackend     → nft JSON / nft
+       ├─ DHCPBackend         → dnsmasq + systemd
+       └─ Health checker      → kernel/NM/dnsmasq/API session
+~~~
+
+守护进程将运行态与期望状态分离。发现服务周期性刷新运行态；写请求只改草稿；只有 ChangeSet 事务可以改动操作系统。
+
+## 3. Go 模块设计
+
+~~~text
+cmd/
+  routeforged/             # 配置装载、依赖注入、HTTP 与后台任务
+  routeforgectl/           # API 客户端 CLI
+internal/
+  api/                     # OpenAPI handler、认证、中间件、DTO
+  domain/                  # 实体、枚举、不变量、领域错误
+  service/                 # 草稿、接口管理、ChangeSet 编排
+  discovery/               # 聚合观察态与 drift 检测
+  planner/                 # desired config -> 有序 PlanStep
+  transaction/             # snapshot、apply、health、confirm、rollback
+  backend/
+    networkmanager/        # D-Bus 优先，nmcli 兼容实现
+    nftables/              # 专属表渲染、校验、加载、恢复
+    dnsmasq/               # include 渲染、测试、重载、租约读取
+    docker/                # 只读 Docker API / CLI 发现
+    systemd/               # 服务状态、重载、sysctl
+  store/                   # SQLite repository 和 migrations
+  audit/                   # 结构化审计写入与查询
+  security/                # 密钥脱敏、令牌会话、权限
+web/                       # Vue 3 SPA
+~~~
+
+后端适配均实现接口，业务层不可依赖 nmcli 文本输出：
+
+~~~go
+type NetworkBackend interface {
+    Discover(ctx context.Context) ([]ObservedInterface, error)
+    Validate(ctx context.Context, target NetworkSpec) ([]Diagnostic, error)
+    Snapshot(ctx context.Context) (NetworkSnapshot, error)
+    Apply(ctx context.Context, changes []NetworkChange) error
+    Restore(ctx context.Context, snapshot NetworkSnapshot) error
+}
+
+type FirewallBackend interface { Validate(context.Context, FirewallSpec) ([]Diagnostic, error); Snapshot(context.Context) (FirewallSnapshot, error); Apply(context.Context, FirewallSpec) error; Restore(context.Context, FirewallSnapshot) error }
+type DHCPBackend interface { Validate(context.Context, DHCPDNSConfig) ([]Diagnostic, error); Snapshot(context.Context) (DHCPSnapshot, error); Apply(context.Context, DHCPDNSConfig) error; Restore(context.Context, DHCPSnapshot) error }
+~~~
+
+## 4. 领域模型与持久化
+
+### 4.1 配置文档
+
+`router_configs` 表每次保存完整期望配置 JSON，并以 `generation` 实现乐观并发；`active=1` 是已确认版本，`draft=1` 是当前可编辑版本。配置中所有引用均为 UUID。
+
+~~~json
+{
+  "id": "8a7d…", "generation": 12,
+  "interfaces": [{
+    "id": "c45b…", "kind": "physical", "displayName": "Primary uplink",
+    "identity": {"permanentMac": "52:54:00:12:34:56"},
+    "observedIfname": "enp2s0", "purpose": "wan", "managed": true,
+    "mtu": 1500, "ipv4": {"method": "dhcp"}, "defaultRoute": true,
+    "zoneId": "wan-zone"
+  }],
+  "zones": [{"id": "wan-zone", "name": "WAN", "kind": "wan"}],
+  "management": {"rollbackTimeoutSeconds": 60, "listen": ["lan", "unix"]}
+}
+~~~
+
+`observedIfname` 只用于展示和本次应用。`identity.permanentMac` 是物理网卡的主要匹配键；首次纳管记录它，同时记录驱动、PCI 路径和当前 MAC 作为辅助诊断信息。若发现不到永久 MAC，接口不能被用于 WAN，除非管理员完成显式重新绑定。
+
+### 4.2 核心实体
+
+| 实体 | 必填字段 | 关键约束 |
+|---|---|---|
+| Interface | id、kind、purpose、managed | MVP 的 physical/bridge；一个 WAN purpose；WAN 不得为 bridge member |
+| IPv4Config | method | DHCP 或 static；static 必有 CIDR，WAN static 必有网关 |
+| Zone | id、name、kind | MVP 内置 WAN/LAN/Docker；名称唯一 |
+| DHCP Scope | interfaceId、range、lease | 仅关联 LAN bridge；范围完全位于 LAN CIDR 且不包含路由器地址 |
+| PortForward | wanInterfaceId、protocol、externalPort、target | 目标属于 LAN/Docker；端口不重叠 |
+| ChangeSet | id、baseGeneration、state | 只允许从已验证草稿创建；状态单向迁移 |
+
+### 4.3 SQLite 表
+
+| 表 | 用途 |
+|---|---|
+| `router_configs` | 已确认及草稿配置版本 |
+| `changesets` | 校验结果、计划、状态、确认截止时间、错误摘要 |
+| `snapshots` | 加密/压缩的各后端恢复材料与摘要 |
+| `audit_events` | 操作者、动作、对象、前后 generation、结果、脱敏详情 |
+| `interface_bindings` | RouteForge 接口 UUID 与永久 MAC/最后观察结果 |
+| `sessions` | 哈希后的会话令牌、过期时间、最后活动时间 |
+
+所有数据库写入使用 SQLite transaction；配置内容、计划及诊断采用 JSON。密码和令牌不写入 JSON、快照或审计详情。
+
+## 5. 接口管理设计
+
+### 5.1 发现与身份绑定
+
+发现任务启动时执行一次，此后每 10 秒更新链路/IP/路由状态，每 60 秒刷新完整 NM profile 与 Docker 状态。`GET /interfaces` 合并设备、NM profile、路由与 RouteForge 绑定关系，给每张卡标记：`unmanaged`、`managed`、`external`、`missing` 或 `identity_mismatch`。
+
+纳管流程：选择发现到的物理卡 → 校验未被 bridge/外部连接占用 → 创建 Interface UUID 并记录永久 MAC → 保存草稿。尚未应用前不会创建或改动 NM profile。
+
+匹配优先级：永久 MAC 完全匹配；若无匹配则状态为 `missing`；发现同 UUID 的当前 MAC、PCI 路径或 ifname 异常时为 `identity_mismatch`。系统绝不自动迁移到另一张同名卡。管理员必须通过重新绑定操作选择一张已发现设备，该动作创建 ChangeSet 并保留审计。
+
+### 5.2 用途转换规则
+
+| 目标用途 | 前置条件 | 结果 |
+|---|---|---|
+| WAN | 物理接口、非 bridge member、唯一 WAN、身份正常 | 创建 DHCP/static ethernet profile，加入 WAN zone |
+| LAN bridge port | 物理接口、非 WAN、非外部 profile 占用 | 创建 bridge-port profile，IPv4 禁用 |
+| 未分配 | 非当前管理路径 | 停用并删除 RouteForge profile；不碰外部 profile |
+| bridge | RouteForge 创建 | bridge 自己持有 LAN IPv4 与 DHCP scope |
+
+涉及当前 WAN、承载 API 的 LAN bridge 或 bridge member 的删除/转换均为高风险，必须执行完整 ChangeSet、健康检查与确认窗口。
+
+## 6. 校验器与变更计划
+
+校验器返回 `error`、`warning`、`info` 三个级别诊断。`error` 阻止应用，`warning` 需要前端显式确认。
+
+必检规则：恰好一个已启用 WAN；WAN 和 LAN 子网不重叠；bridge 不包含 WAN；LAN bridge 有静态 CIDR；DHCP 池、保留地址属于 LAN CIDR 且无冲突；端口转发无重复；物理接口身份正常；53 端口可用；没有 firewall ownership 冲突；管理会话仍有预计访问路径。
+
+Planner 只接受已经通过领域校验的草稿，输出稳定排序步骤：
+
+1. 检查当前 generation、接口身份、依赖服务和外部所有权。
+2. 取得 NetworkManager、RouteForge nft 表、dnsmasq include、sysctl 的快照。
+3. 创建/更新 bridge、bridge ports、WAN profile 与地址配置。
+4. 开启 IPv4 forwarding。
+5. 渲染并语法检查 RouteForge nftables 表，原子加载。
+6. 渲染 dnsmasq include，执行 `dnsmasq --test`，重载 dnsmasq。
+7. 执行健康检查，进入等待确认。
+
+计划每一步包含 `id`、`kind`、`summary`、`risk`、`resourceIds`、`reversible` 和展示用 diff。前端不得把展示用 diff 作为执行指令。
+
+## 7. ChangeSet 事务与恢复
+
+状态机：`draft → validated → applying → pending_confirmation → confirmed`；任何执行或健康检查错误转到 `rolling_back → rolled_back`，不可恢复错误为 `failed`。确认超时由持久化 deadline 驱动，守护进程重启后继续执行回滚。
+
+应用互斥：同一时间仅一个 ChangeSet 可处于 `applying` 或 `pending_confirmation`。创建时 `baseGeneration` 必须等于 active generation；否则返回 `409 generation_conflict`。
+
+恢复严格反序：停止/恢复 dnsmasq include → 恢复 RouteForge nft 表 → 恢复 sysctl → 恢复 NetworkManager profiles。每个恢复步骤单独审计；某一步失败继续尝试剩余步骤，并将系统置为 `degraded`，提示本地控制台修复。
+
+健康检查依次验证：绑定接口身份、LAN bridge 存在且持有预期地址、WAN 默认路由、`ip_forward=1`、两张 RouteForge nft 表、dnsmasq active/监听 LAN 地址、DNS 本地查询；若本次变更会影响 API 路径，还须验证当前会话的带签名 keepalive 回调。检查只验证本机可观测事实，不把互联网 ping 作为提交条件。
+
+## 8. 后端实现细节
+
+### 8.1 NetworkManager
+
+RouteForge profile 的 connection id 格式为 `routeforge:<interface-uuid>`，并在 profile data 中保存 `routeforge.interface-id`。WAN DHCP profile 使用 `ipv4.method=auto`；静态 WAN 使用 `manual`、地址、网关与 DNS；LAN bridge 使用 `type=bridge`、`ipv4.method=manual`；端口 profile 设置 controller 与 bridge port-type。所有非 WAN profile 设置 `ipv4.never-default=yes`。
+
+Apply 前后以 D-Bus 读取设备、连接与激活状态。nmcli 适配仅做兼容层，命令参数使用结构化数据构建，不解析人类可读表格。
+
+### 8.2 nftables
+
+RouteForge 只写：`table inet routeforge_filter` 与 `table ip routeforge_nat`。生成规则使用接口实际 ifname，但在每次配置变更和发现到接口重命名时重新渲染；每条规则有 `comment "routeforge:<resource-uuid>"`。
+
+filter 的 forward base chain 默认 `policy accept`：先允许已建立连接、LAN→WAN、Docker→WAN、LAN→Docker；再明确拒绝 WAN→LAN 与 WAN→Docker；PortForward 对应规则在拒绝前放行。input 链默认对 WAN 拒绝，允许 LAN 的 API、DHCP、DNS。nat postrouting 只实现 `oifname <wan> ip saddr <lan-cidr> masquerade`。加载前 `nft -c -f`，加载使用单一 atomic script，绝不全局 flush。
+
+### 8.3 dnsmasq 与 sysctl
+
+仅生成 `/etc/dnsmasq.d/routeforge.conf`，用临时文件验证后原子替换。内容绑定 LAN bridge，包含 DHCP pool、router/DNS option、本地域与上游 DNS。重载后通过 systemd active 状态、socket 监听与本地 DNS 查询验证。IPv4 forwarding 采用 `/etc/sysctl.d/90-routeforge.conf`；写入及 `sysctl --system` 之前均纳入快照。
+
+### 8.4 Docker
+
+通过 Docker API 或只读 CLI 获取 networks、containers、published ports。Docker zone 由 docker0 或发现到的 Docker bridge CIDR 表示，不能由 UI 直接改写 Docker 网络。若有 published port，WAN→Docker 仍必须被 RouteForge 显式拒绝，只有对应 PortForward 才放行。
+
+## 9. REST API
+
+所有 JSON API 位于 `/api/v1`，错误统一为：`{"code":"...","message":"...","details":[...]}`。写请求须带 `If-Match: <generation>`，除登录外都要求管理员会话。`GET` 响应可使用 `ETag` 表示 generation。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET | `/status` | 返回健康、活动 ChangeSet、配置 generation 与组件摘要 |
+| GET | `/config` | 获取草稿；`?version=active` 获取已确认配置 |
+| PUT | `/config` | 整体替换草稿，检查 If-Match |
+| GET | `/interfaces` | 返回发现态、绑定态、可用操作与 ownership |
+| POST | `/interfaces/{id}/manage` | 将已发现物理接口加入草稿管理 |
+| PATCH | `/interfaces/{id}` | 更新显示名、用途、MTU、IPv4 和 zone |
+| POST | `/interfaces/{id}/rebind` | 显式绑定到 `observedDeviceId` |
+| POST | `/interfaces/{id}/unmanage` | 解除 RouteForge 管理，需 generation |
+| POST | `/changesets/validate` | 校验草稿并返回诊断与 plan |
+| POST | `/changesets` | 快照并执行变更，返回 pending ChangeSet |
+| GET | `/changesets/{id}` | 查询步骤、倒计时、健康和审计摘要 |
+| POST | `/changesets/{id}/confirm` | 保留已应用变更 |
+| POST | `/changesets/{id}/rollback` | 请求主动回滚 |
+| GET | `/dhcp/leases` | dnsmasq 租约及静态保留关联 |
+| GET | `/docker/services` | Docker 网络、容器和 published ports |
+| GET | `/audit` | 分页审计记录 |
+
+接口纳管请求示例：
+
+~~~json
+POST /api/v1/interfaces/obs-7/manage
+If-Match: 12
+
+{"displayName":"Primary uplink","purpose":"wan","ipv4":{"method":"dhcp"},"defaultRoute":true}
+~~~
+
+返回 `202` 和已更新草稿。此操作不直接改动网络；用户需验证并创建 ChangeSet。
+
+## 10. Vue 3 + TypeScript 前端
+
+使用 Vite、Vue 3、TypeScript、Vue Router、Pinia 与 OpenAPI 生成的类型化 API client。所有可编辑内容保存为前端草稿副本；切换页面不隐式应用。请求层统一处理 ETag、`409` 冲突、会话过期与结构化诊断。
+
+页面：
+
+| 路由 | 功能 |
+|---|---|
+| `/dashboard` | 健康概览、活动变更、接口/路由/DNS/Docker 摘要 |
+| `/interfaces` | 发现接口列表、纳管、用途配置、WAN 标识与重新绑定 |
+| `/network/lan` | bridge、LAN CIDR、bridge ports、IPv4 forwarding |
+| `/firewall` | Zone 矩阵、NAT、端口转发与风险提示 |
+| `/dhcp-dns` | DHCP 地址池、保留地址、DNS 域与上游 DNS |
+| `/docker` | 只读网络、容器和 published ports，展示 WAN 暴露状态 |
+| `/changesets/:id` | 执行步骤、健康详情、60 秒倒计时、确认/回滚 |
+| `/audit` | 操作与系统审计 |
+
+接口列表分“已纳管”“可纳管”“需要处理”三组。WAN 编辑器提供 DHCP/静态切换；静态字段包括地址、前缀、网关、DNS。`identity_mismatch` 禁用应用按钮，只有重新绑定完成后可继续。高风险保存显示受影响接口、预计断连风险和确认倒计时说明。
+
+## 11. 认证、授权与审计
+
+MVP 提供本地管理员账户，密码使用 Argon2id 哈希；浏览器会话使用 HttpOnly、Secure、SameSite=Strict cookie，CSRF 使用双提交 token。Unix socket 客户端通过文件权限认证。首次仅实现 `admin` 角色，数据模型预留 `viewer` 与 `operator`。
+
+审计事件含时间、actor、来源 IP/transport、request id、动作、对象、变更前后 generation、结果和 ChangeSet id；配置敏感字段仅记录 `redacted`。日志不得包含密码、会话令牌或未来的 PPPoE 凭据。
+
+## 12. Drift、故障与可观测性
+
+发现服务将观察态与 active config 比较。RouteForge 资源被外部修改时生成 drift：`detected`、`acknowledged`、`imported` 或 `overridden`。默认不自动覆盖；应用前若相关 drift 未处理则阻止创建 ChangeSet。
+
+健康状态为 `healthy`、`degraded`、`failed`、`unknown`。守护进程以结构化日志输出 request id、changeset id 和 backend step；提供 `/status` 给 UI 和监控读取，MVP 不承诺 Prometheus 指标。
+
+## 13. 测试与验收
+
+| 层级 | 最小覆盖 |
+|---|---|
+| 单元 | CIDR 重叠、DHCP 范围、唯一 WAN、接口用途转换、端口冲突、状态机 |
+| 契约 | Network/Firewall/DHCP backend 对成功、校验失败、恢复的统一 fixture |
+| API | If-Match 冲突、鉴权、脱敏、ChangeSet 状态与 timeout 恢复 |
+| 前端 | 接口纳管、WAN DHCP/静态校验、identity mismatch、计划确认流程 |
+| 集成 VM/netns | bridge、DHCP、NAT、DNS、nft 原子加载、确认与自动回滚 |
+| Docker 回归 | Docker 启停及端口变化后：LAN 可访问、WAN 默认拒绝、显式转发成功 |
+
+MVP 验收：管理员从发现列表选择任意物理网卡作为 WAN（不依赖固定 ifname），另选物理口加入 `br-lan`；经预览和确认后，LAN 客户端获取 DHCP 地址并访问 WAN，Docker 可出网，WAN 无法访问 LAN 或 Docker published port。将 WAN 网卡改名、移除或更换为 MAC 不同的设备时，系统必须进入需要处理状态且不自动改绑；未确认的破坏性变更在 60 秒内恢复。
+
+## 14. 实施顺序
+
+1. 建立 Go 模块、SQLite migration、领域实体、OpenAPI 与 Vue 项目骨架。
+2. 完成只读发现、接口绑定、状态 API 与 Interfaces/Dashboard 页面。
+3. 实现草稿编辑、校验器与 planner，先以 dry-run 展示计划。
+4. 实现 NetworkManager bridge/WAN 和 sysctl，随后接入 nftables、dnsmasq。
+5. 实现快照、ChangeSet、确认倒计时和自动回滚。
+6. 接入 Docker 发现与 Zone 规则，完成 VM/Docker 端到端回归。

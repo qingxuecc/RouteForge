@@ -1,0 +1,160 @@
+package planner
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"sort"
+
+	"routeforge/internal/domain"
+)
+
+type Severity string
+
+const (
+	SeverityError   Severity = "error"
+	SeverityWarning Severity = "warning"
+)
+
+type Diagnostic struct {
+	Severity Severity `json:"severity"`
+	Code     string   `json:"code"`
+	Path     string   `json:"path"`
+	Message  string   `json:"message"`
+}
+
+type PlanStep struct {
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Summary     string   `json:"summary"`
+	Risk        string   `json:"risk"`
+	ResourceIDs []string `json:"resourceIds"`
+	Reversible  bool     `json:"reversible"`
+}
+
+type Result struct {
+	Valid       bool         `json:"valid"`
+	Diagnostics []Diagnostic `json:"diagnostics"`
+	Steps       []PlanStep   `json:"steps"`
+}
+
+var bridgeName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
+
+func ValidateAndPlan(config domain.ConfigSnapshot) Result {
+	diagnostics := validate(config)
+	result := Result{Diagnostics: diagnostics}
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == SeverityError {
+			return result
+		}
+	}
+	result.Valid = true
+	result.Steps = plan(config)
+	return result
+}
+
+func validate(config domain.ConfigSnapshot) []Diagnostic {
+	diagnostics := make([]Diagnostic, 0)
+	var wan *domain.ManagedInterface
+	byID := make(map[string]domain.ManagedInterface, len(config.Interfaces))
+	for _, item := range config.Interfaces {
+		byID[item.ID] = item
+		if item.Purpose == domain.PurposeWAN {
+			if wan != nil {
+				diagnostics = append(diagnostics, errorAt("interfaces", "multiple_wan", "MVP supports exactly one WAN interface"))
+			}
+			wan = &item
+			if item.IPv4.Method == domain.IPv4Static {
+				validateStaticWAN(&diagnostics, item)
+			}
+		}
+	}
+	if wan == nil {
+		diagnostics = append(diagnostics, errorAt("interfaces", "wan_required", "configure exactly one managed WAN interface"))
+	}
+	if !bridgeName.MatchString(config.LAN.BridgeName) {
+		diagnostics = append(diagnostics, errorAt("lan.bridgeName", "invalid_bridge_name", "bridge name must be 1-15 letters, digits, dots, underscores, or hyphens"))
+	}
+	lanPrefix, err := netip.ParsePrefix(config.LAN.CIDR)
+	if err != nil || !lanPrefix.Addr().Is4() {
+		diagnostics = append(diagnostics, errorAt("lan.cidr", "invalid_lan_cidr", "LAN CIDR must be a valid IPv4 address with prefix"))
+	} else {
+		if lanPrefix.Bits() > 30 {
+			diagnostics = append(diagnostics, errorAt("lan.cidr", "lan_too_small", "LAN prefix must provide client addresses"))
+		}
+		validateDHCP(&diagnostics, config.DHCP, lanPrefix)
+	}
+	seen := map[string]bool{}
+	for _, id := range config.LAN.PortInterfaceIDs {
+		if seen[id] {
+			diagnostics = append(diagnostics, errorAt("lan.portInterfaceIds", "duplicate_bridge_port", "a bridge port may only occur once"))
+			continue
+		}
+		seen[id] = true
+		item, exists := byID[id]
+		if !exists {
+			diagnostics = append(diagnostics, errorAt("lan.portInterfaceIds", "unknown_bridge_port", fmt.Sprintf("interface %s is not managed", id)))
+			continue
+		}
+		if item.Purpose == domain.PurposeWAN {
+			diagnostics = append(diagnostics, errorAt("lan.portInterfaceIds", "wan_in_bridge", "the WAN interface cannot be a LAN bridge port"))
+		}
+		if item.Purpose != domain.PurposeLANPort {
+			diagnostics = append(diagnostics, errorAt("lan.portInterfaceIds", "invalid_bridge_port_purpose", "bridge ports must have lan_bridge_port purpose"))
+		}
+	}
+	if len(config.LAN.PortInterfaceIDs) == 0 {
+		diagnostics = append(diagnostics, Diagnostic{Severity: SeverityWarning, Code: "no_bridge_ports", Path: "lan.portInterfaceIds", Message: "LAN bridge currently has no physical ports"})
+	}
+	return diagnostics
+}
+
+func validateStaticWAN(diagnostics *[]Diagnostic, item domain.ManagedInterface) {
+	prefix, err := netip.ParsePrefix(item.IPv4.CIDR)
+	if err != nil || !prefix.Addr().Is4() {
+		*diagnostics = append(*diagnostics, errorAt("interfaces."+item.ID+".ipv4.cidr", "invalid_wan_cidr", "static WAN requires an IPv4 CIDR"))
+	}
+	if _, err := netip.ParseAddr(item.IPv4.Gateway); err != nil {
+		*diagnostics = append(*diagnostics, errorAt("interfaces."+item.ID+".ipv4.gateway", "invalid_wan_gateway", "static WAN requires an IPv4 gateway"))
+	}
+}
+
+func validateDHCP(diagnostics *[]Diagnostic, dhcp domain.DHCPConfig, lan netip.Prefix) {
+	if !dhcp.Enabled {
+		return
+	}
+	start, startErr := netip.ParseAddr(dhcp.RangeStart)
+	end, endErr := netip.ParseAddr(dhcp.RangeEnd)
+	if startErr != nil || endErr != nil || !start.Is4() || !end.Is4() {
+		*diagnostics = append(*diagnostics, errorAt("dhcp", "invalid_dhcp_range", "DHCP range must contain IPv4 start and end addresses"))
+		return
+	}
+	if !lan.Contains(start) || !lan.Contains(end) || start.Compare(end) > 0 {
+		*diagnostics = append(*diagnostics, errorAt("dhcp", "dhcp_range_outside_lan", "DHCP range must be ordered and fully inside the LAN CIDR"))
+	}
+	if dhcp.Lease == "" {
+		*diagnostics = append(*diagnostics, errorAt("dhcp.lease", "lease_required", "DHCP lease duration is required"))
+	}
+}
+
+func plan(config domain.ConfigSnapshot) []PlanStep {
+	portIDs := append([]string(nil), config.LAN.PortInterfaceIDs...)
+	sort.Strings(portIDs)
+	steps := []PlanStep{
+		{ID: "network.bridge", Kind: "networkmanager", Summary: "Create or update LAN bridge " + config.LAN.BridgeName + " with " + config.LAN.CIDR, Risk: "high", Reversible: true},
+		{ID: "network.wan", Kind: "networkmanager", Summary: "Configure managed WAN connection", Risk: "high", Reversible: true},
+		{ID: "kernel.ipv4-forward", Kind: "sysctl", Summary: "Set net.ipv4.ip_forward=" + fmt.Sprint(config.Forwarding.Enabled), Risk: "medium", Reversible: true},
+		{ID: "firewall.routeforge", Kind: "nftables", Summary: "Load RouteForge-only IPv4 forwarding and masquerade tables", Risk: "high", Reversible: true},
+	}
+	if config.DHCP.Enabled {
+		steps = append(steps, PlanStep{ID: "dhcp.dnsmasq", Kind: "dnsmasq", Summary: "Render and reload DHCP/DNS on " + config.LAN.BridgeName, Risk: "medium", Reversible: true})
+	}
+	for _, id := range portIDs {
+		steps = append(steps, PlanStep{ID: "network.bridge-port." + id, Kind: "networkmanager", Summary: "Attach managed interface to LAN bridge", Risk: "high", ResourceIDs: []string{id}, Reversible: true})
+	}
+	return steps
+}
+
+func errorAt(path, code, message string) Diagnostic {
+	return Diagnostic{Severity: SeverityError, Path: path, Code: code, Message: message}
+}
