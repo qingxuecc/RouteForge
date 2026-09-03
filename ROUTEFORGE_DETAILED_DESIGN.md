@@ -55,7 +55,7 @@ cmd/
   routeforged/             # 配置装载、依赖注入、HTTP 与后台任务
   routeforgectl/           # API 客户端 CLI
 internal/
-  api/                     # OpenAPI handler、认证、中间件、DTO
+  api/                     # Gin/OpenAPI handler、认证、中间件、DTO
   domain/                  # 实体、枚举、不变量、领域错误
   service/                 # 草稿、接口管理、ChangeSet 编排
   discovery/               # 聚合观察态与 drift 检测
@@ -67,7 +67,7 @@ internal/
     dnsmasq/               # include 渲染、测试、重载、租约读取
     docker/                # 只读 Docker API / CLI 发现
     systemd/               # 服务状态、重载、sysctl
-  store/                   # SQLite repository 和 migrations
+  store/                   # GORM models、SQLite repository 和 migrations
   audit/                   # 结构化审计写入与查询
   security/                # 密钥脱敏、令牌会话、权限
 web/                       # Vue 3 SPA
@@ -133,7 +133,7 @@ type DHCPBackend interface { Validate(context.Context, DHCPDNSConfig) ([]Diagnos
 | `interface_bindings` | RouteForge 接口 UUID 与永久 MAC/最后观察结果 |
 | `sessions` | 哈希后的会话令牌、过期时间、最后活动时间 |
 
-所有数据库写入使用 SQLite transaction；配置内容、计划及诊断采用 JSON。密码和令牌不写入 JSON、快照或审计详情。
+所有数据库访问经 GORM repository 完成，写入使用 SQLite transaction；为保持无 CGO 单二进制，SQLite dialect 使用 `modernc.org/sqlite`。配置内容、计划及诊断采用 JSON。密码和令牌不写入 JSON、快照或审计详情。
 
 ## 5. 接口管理设计
 

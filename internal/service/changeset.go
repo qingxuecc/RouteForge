@@ -13,6 +13,7 @@ import (
 )
 
 var ErrPlanInvalid = errors.New("changeset plan is invalid")
+var ErrWarningsNotAcknowledged = errors.New("changeset warnings were not acknowledged")
 
 type ChangeSetRepository interface {
 	Snapshot(context.Context) (domain.ConfigSnapshot, error)
@@ -29,7 +30,7 @@ func NewChangeSetService(repository ChangeSetRepository) *ChangeSetService {
 
 // Create freezes a validated configuration and its plan. Applying that frozen
 // record is intentionally delegated to the M3 transaction coordinator.
-func (s *ChangeSetService) Create(ctx context.Context, baseGeneration int64) (domain.ChangeSet, error) {
+func (s *ChangeSetService) Create(ctx context.Context, baseGeneration int64, acknowledgeWarnings bool) (domain.ChangeSet, error) {
 	config, err := s.repository.Snapshot(ctx)
 	if err != nil {
 		return domain.ChangeSet{}, err
@@ -41,6 +42,11 @@ func (s *ChangeSetService) Create(ctx context.Context, baseGeneration int64) (do
 	if !result.Valid {
 		return domain.ChangeSet{}, ErrPlanInvalid
 	}
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Severity == planner.SeverityWarning && !acknowledgeWarnings {
+			return domain.ChangeSet{}, ErrWarningsNotAcknowledged
+		}
+	}
 	plan, err := json.Marshal(result)
 	if err != nil {
 		return domain.ChangeSet{}, err
@@ -49,7 +55,7 @@ func (s *ChangeSetService) Create(ctx context.Context, baseGeneration int64) (do
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
-	item := domain.ChangeSet{ID: uuid.NewString(), BaseGeneration: baseGeneration, State: domain.ChangeSetValidated, Plan: plan, Config: frozenConfig, CreatedAt: time.Now().UTC()}
+	item := domain.ChangeSet{ID: uuid.NewString(), BaseGeneration: baseGeneration, State: domain.ChangeSetValidated, Plan: plan, Config: frozenConfig, WarningsAcknowledged: acknowledgeWarnings, CreatedAt: time.Now().UTC()}
 	if err := s.repository.CreateChangeSet(ctx, item); err != nil {
 		return domain.ChangeSet{}, err
 	}

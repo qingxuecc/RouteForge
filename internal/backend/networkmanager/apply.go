@@ -3,7 +3,6 @@ package networkmanager
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"routeforge/internal/backend/command"
 )
@@ -15,15 +14,20 @@ func NewApplier(runner command.Runner) Applier { return Applier{runner: runner} 
 // Apply creates or updates only profiles whose IDs are in the routeforge:
 // namespace. Callers must provide transaction snapshot/rollback around it.
 func (a Applier) Apply(ctx context.Context, profiles []Profile) error {
+	existingNames, err := listConnectionNames(ctx, a.runner, false)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool, len(existingNames))
+	for _, name := range existingNames {
+		existing[name] = true
+	}
 	for _, profile := range profiles {
-		output, err := a.runner.Run(ctx, "nmcli", "-t", "-f", "NAME", "connection", "show")
-		if err != nil {
-			return err
-		}
-		if !hasConnection(string(output), profile.ID) {
+		if !existing[profile.ID] {
 			if _, err := a.runner.Run(ctx, "nmcli", "connection", "add", "type", profile.Type, "ifname", profile.IfName, "con-name", profile.ID); err != nil {
 				return err
 			}
+			existing[profile.ID] = true
 		}
 		keys := make([]string, 0, len(profile.Properties))
 		for key := range profile.Properties {
@@ -40,13 +44,4 @@ func (a Applier) Apply(ctx context.Context, profiles []Profile) error {
 		}
 	}
 	return nil
-}
-
-func hasConnection(output, id string) bool {
-	for _, name := range strings.Split(strings.TrimSpace(output), "\n") {
-		if name == id {
-			return true
-		}
-	}
-	return false
 }

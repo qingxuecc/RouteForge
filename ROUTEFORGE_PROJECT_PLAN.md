@@ -117,9 +117,9 @@ Network backend  Firewall   DHCP/DNS
 | 层 | 推荐 | 理由 |
 |---|---|---|
 | 守护进程 | Go | 单二进制、并发与系统集成成熟、易交付 |
-| API | REST + OpenAPI 3.1 | Web、CLI、自动化共享契约 |
+| API | Gin + REST + OpenAPI 3.1 | Gin 承载路由和中间件；Web、CLI、自动化共享契约 |
 | 前端 | Vue 3 + TypeScript | Composition API 和类型化组件适合配置表单、实时状态、确认倒计时 |
-| 数据存储 | SQLite | 本地单机事务和审计足够；配置快照另存 |
+| 数据存储 | GORM + SQLite（纯 Go dialect） | 统一模型和事务边界，保留无 CGO 单二进制与交叉编译；配置快照另存 |
 | 网络后端 | NetworkManager D-Bus 优先；nmcli 兼容适配 | 避免依赖不稳定命令输出 |
 | 防火墙后端 | nftables JSON / libnftables 封装 | 结构化校验与读取 |
 | DHCP/DNS | dnsmasq | 轻量、成熟、DHCP/DNS 合一 |
@@ -296,7 +296,7 @@ routeforge/
 │   │   ├── docker/
 │   │   └── systemd/
 │   ├── discovery/
-│   ├── store/             # SQLite + migrations
+│   ├── store/             # GORM models + SQLite migrations/repository
 │   └── audit/
 ├── web/                   # Vue 3 + TypeScript
 ├── packaging/             # systemd, Debian package
@@ -306,6 +306,29 @@ routeforge/
 ~~~
 
 ## 13. 里程碑
+
+> 执行进度更新：2026-09-03。当前主线位于 **M3：安全应用机制**，已经完成 ChangeSet、通用事务框架、真实 Linux 事务参与者及端到端本机健康检查代码，正在进入 Debian 集成与故障注入；在验证闸门通过前，不开放会修改主机网络的 HTTP 端点。
+
+| 里程碑 | 当前状态 | 已交付 | 尚未达到的退出条件 |
+|---|---|---|---|
+| M0：设计与实验环境 | 部分完成 | 项目规划、详细设计、SQLite 领域模型与基础测试工具链 | 威胁模型、OpenAPI 草案、可复现 Debian 13 网络实验环境 |
+| M1：只读发现与状态面 | 基础切片完成 | 系统接口发现、MAC 身份绑定、状态/API、Interfaces/Dashboard 页面 | NetworkManager profile/路由/nftables/dnsmasq/Docker 完整发现、drift 与诊断包 |
+| M2：单 WAN / LAN 基础路由 | 组件级完成 | 草稿编辑、WAN/LAN/DHCP/forwarding 模型、校验器、计划预览及已纳入安全事务的 Linux 工件 renderer/applier | 在 Debian VM 验证 bridge、NAT、DHCP/DNS 全链路 |
+| M3：安全应用机制 | **进行中（当前）** | 冻结 ChangeSet、warning 确认、快照持久化、状态迁移、单活互斥、通用 Apply/Confirm/Rollback/超时回滚服务、真实 Linux Participant/工厂及端到端本机健康探测 | HTTP 闭环、重启恢复调度、审计和 VM 故障注入 |
+| M4：Docker 感知防火墙 | 未开始 | — | Docker 发现、Zone 策略、端口转发和生命周期回归 |
+| M5：Beta 与扩展基础 | 未开始 | 单二进制 Web UI 打包已提前完成 | Debian 包、升级/卸载、备份恢复、兼容验证和安全审查 |
+
+### 当前执行批次：M3 安全应用闭环
+
+- [x] M3.1：冻结配置与计划，持久化 ChangeSet、warning 确认和单活约束。
+- [x] M3.2：拆分事务的快照、应用、健康检查和逆序恢复；快照在主机变更前持久化。
+- [x] M3.3：实现可注入 `ChangeSetExecutionService`，支持确认、主动回滚及过期回滚入口。
+- [x] M3.4：为 NetworkManager、sysctl、nftables、dnsmasq 实现 `transaction.Participant` 和 `ParticipantFactory`；回滚快照在任何主机变更前完成所有权与内容校验。
+- [ ] **M3.5（当前）**：LAN/WAN/forwarding/nftables/dnsmasq/DNS 端到端本机健康检查代码已完成；下一步在 Debian VM/network namespace 把参与者注入执行服务并完成故障注入验证。
+- [ ] M3.6：安全闭环通过后，接入守护进程并暴露 apply、confirm、rollback API；增加启动恢复和周期性超时回滚。
+- [ ] M3.7：增加 `audit_events`、操作者信息、脱敏诊断和管理会话 keepalive。
+
+阶段闸门：M3.4–M3.5 完成且回滚故障注入通过之前，现有后端 applier 只能作为内部组件使用；Web/API 只能保存草稿、校验和冻结 ChangeSet，不得直接修改系统网络。
 
 ### M0：设计与实验环境
 

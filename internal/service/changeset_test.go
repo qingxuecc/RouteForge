@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"routeforge/internal/domain"
@@ -36,7 +37,7 @@ func TestCreateChangeSetFreezesValidConfiguration(t *testing.T) {
 		},
 		LAN: domain.LANConfig{BridgeName: settings.LAN.BridgeName, CIDR: settings.LAN.CIDR, PortInterfaceIDs: []string{"lan"}}, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
 	}}
-	item, err := NewChangeSetService(repository).Create(context.Background(), 7)
+	item, err := NewChangeSetService(repository).Create(context.Background(), 7, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,25 @@ func TestCreateChangeSetFreezesValidConfiguration(t *testing.T) {
 	if len(item.Config) == 0 || len(item.Plan) == 0 {
 		t.Fatal("expected config and plan to be frozen")
 	}
+	if !item.WarningsAcknowledged {
+		t.Fatal("expected warning acknowledgement to be persisted")
+	}
 	if repository.created.ID != item.ID {
 		t.Fatal("expected created changeset")
+	}
+}
+
+func TestCreateChangeSetRequiresWarningAcknowledgement(t *testing.T) {
+	settings := domain.DefaultNetworkSettings()
+	repository := &fakeChangeSetRepository{snapshot: domain.ConfigSnapshot{
+		Generation: 3,
+		Interfaces: []domain.ManagedInterface{
+			{ID: "wan", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}},
+		},
+		LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+	}}
+	_, err := NewChangeSetService(repository).Create(context.Background(), 3, false)
+	if !errors.Is(err, ErrWarningsNotAcknowledged) {
+		t.Fatalf("error = %v, want ErrWarningsNotAcknowledged", err)
 	}
 }

@@ -2,4 +2,6 @@
 routeforge.db
 web/node_modules/
 web/dist/
+internal/webui/dist/
+build/
 *.bundle

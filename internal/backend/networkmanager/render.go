@@ -62,8 +62,18 @@ func wan(item domain.ManagedInterface, ifname string) Profile {
 		"connection.id": "routeforge:wan:" + item.ID, "connection.type": "ethernet", "connection.interface-name": ifname,
 		"802-3-ethernet.mtu": fmt.Sprint(item.MTU), "ipv6.method": "ignore",
 	}
+	if item.DefaultRoute {
+		properties["ipv4.never-default"] = "no"
+	} else {
+		properties["ipv4.never-default"] = "yes"
+	}
 	if item.IPv4.Method == domain.IPv4DHCP {
 		properties["ipv4.method"] = "auto"
+		// Clear values left by a previous static configuration. nmcli modify
+		// otherwise preserves properties that are omitted from this update.
+		properties["ipv4.addresses"] = ""
+		properties["ipv4.gateway"] = ""
+		properties["ipv4.dns"] = ""
 	} else {
 		properties["ipv4.method"] = "manual"
 		properties["ipv4.addresses"] = item.IPv4.CIDR

@@ -41,6 +41,7 @@ export interface StatusResponse {
   generation: number
   interfaces: number
   missingBindings: number
+  activeChangeSet?: ChangeSet | null
 }
 
 export interface ManageRequest {
@@ -79,3 +80,17 @@ export interface NetworkSettingsResponse extends NetworkSettings {
 export interface PlanDiagnostic { severity: 'error' | 'warning'; code: string; path: string; message: string }
 export interface PlanStep { id: string; kind: string; summary: string; risk: string; resourceIds: string[]; reversible: boolean }
 export interface ValidationResult { valid: boolean; diagnostics: PlanDiagnostic[]; steps: PlanStep[] }
+
+export type ChangeSetState = 'validated' | 'applying' | 'pending_confirmation' | 'confirmed' | 'rolling_back' | 'rolled_back' | 'failed'
+
+export interface ChangeSet {
+  id: string
+  baseGeneration: number
+  state: ChangeSetState
+  plan: ValidationResult
+  config: unknown
+  warningsAcknowledged: boolean
+  createdAt: string
+  confirmationDeadline?: string
+  failure?: string
+}

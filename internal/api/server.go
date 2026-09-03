@@ -2,13 +2,16 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"routeforge/internal/domain"
 	"routeforge/internal/planner"
@@ -29,7 +32,7 @@ type networkApplication interface {
 }
 
 type changeSetApplication interface {
-	Create(httpContext, int64) (domain.ChangeSet, error)
+	Create(httpContext, int64, bool) (domain.ChangeSet, error)
 	Get(httpContext, string) (domain.ChangeSet, error)
 	Active(httpContext) (*domain.ChangeSet, error)
 }
@@ -43,95 +46,127 @@ type Server struct {
 	network    networkApplication
 	changesets changeSetApplication
 	logger     *slog.Logger
+	web        http.Handler
 }
 
-func NewServer(interfaces interfaceApplication, network networkApplication, changesets changeSetApplication, logger *slog.Logger) *Server {
-	return &Server{interfaces: interfaces, network: network, changesets: changesets, logger: logger}
+type Option func(*Server)
+
+func WithWebUI(assets fs.FS) Option {
+	return func(server *Server) { server.web = newSPAHandler(assets) }
+}
+
+func NewServer(interfaces interfaceApplication, network networkApplication, changesets changeSetApplication, logger *slog.Logger, options ...Option) *Server {
+	server := &Server{interfaces: interfaces, network: network, changesets: changesets, logger: logger}
+	for _, option := range options {
+		option(server)
+	}
+	return server
 }
 
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/status", s.status)
-	mux.HandleFunc("GET /api/v1/config", s.config)
-	mux.HandleFunc("GET /api/v1/interfaces", s.listInterfaces)
-	mux.HandleFunc("POST /api/v1/interfaces/{observedID}/manage", s.manageInterface)
-	mux.HandleFunc("POST /api/v1/interfaces/{id}/unmanage", s.unmanageInterface)
-	mux.HandleFunc("GET /api/v1/network/settings", s.getNetworkSettings)
-	mux.HandleFunc("PUT /api/v1/network/settings", s.saveNetworkSettings)
-	mux.HandleFunc("POST /api/v1/changesets/validate", s.validateChangeSet)
-	mux.HandleFunc("POST /api/v1/changesets", s.createChangeSet)
-	mux.HandleFunc("GET /api/v1/changesets/{id}", s.getChangeSet)
-	return s.withJSON(s.withRequestLog(mux))
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.HandleMethodNotAllowed = true
+	router.Use(s.recovery(), s.securityHeaders(), s.requestLog())
+
+	api := router.Group("/api/v1")
+	api.GET("/status", s.status)
+	api.GET("/config", s.config)
+	api.GET("/interfaces", s.listInterfaces)
+	api.POST("/interfaces/:id/manage", s.manageInterface)
+	api.POST("/interfaces/:id/unmanage", s.unmanageInterface)
+	api.GET("/network/settings", s.getNetworkSettings)
+	api.PUT("/network/settings", s.saveNetworkSettings)
+	api.POST("/changesets/validate", s.validateChangeSet)
+	api.POST("/changesets", s.createChangeSet)
+	api.GET("/changesets/:id", s.getChangeSet)
+
+	router.NoRoute(s.notFound)
+	router.NoMethod(func(c *gin.Context) {
+		writeError(c, http.StatusMethodNotAllowed, "method_not_allowed", "the requested method is not allowed")
+	})
+	return router
 }
 
-func (s *Server) createChangeSet(w http.ResponseWriter, r *http.Request) {
-	expected, ok := ifMatch(w, r)
+func (s *Server) createChangeSet(c *gin.Context) {
+	expected, ok := ifMatch(c)
 	if !ok {
 		return
 	}
-	item, err := s.changesets.Create(r.Context(), expected)
+	var request struct {
+		AcknowledgeWarnings bool `json:"acknowledgeWarnings"`
+	}
+	if err := bindJSON(c, &request); err != nil && !errors.Is(err, io.EOF) {
+		writeError(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		return
+	}
+	item, err := s.changesets.Create(c.Request.Context(), expected, request.AcknowledgeWarnings)
 	if err != nil {
 		if errors.Is(err, service.ErrPlanInvalid) {
-			writeError(w, http.StatusUnprocessableEntity, "plan_invalid", "validate and correct the configuration before creating a changeset")
+			writeError(c, http.StatusUnprocessableEntity, "plan_invalid", "validate and correct the configuration before creating a changeset")
 			return
 		}
-		s.writeServiceError(w, err)
+		if errors.Is(err, service.ErrWarningsNotAcknowledged) {
+			writeError(c, http.StatusConflict, "warnings_not_acknowledged", "review and explicitly acknowledge plan warnings before creating a changeset")
+			return
+		}
+		s.writeServiceError(c, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, item)
+	c.JSON(http.StatusCreated, item)
 }
 
-func (s *Server) getChangeSet(w http.ResponseWriter, r *http.Request) {
-	item, err := s.changesets.Get(r.Context(), r.PathValue("id"))
+func (s *Server) getChangeSet(c *gin.Context) {
+	item, err := s.changesets.Get(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		s.writeServiceError(w, err)
+		s.writeServiceError(c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	c.JSON(http.StatusOK, item)
 }
 
-func (s *Server) getNetworkSettings(w http.ResponseWriter, r *http.Request) {
-	config, err := s.network.Get(r.Context())
+func (s *Server) getNetworkSettings(c *gin.Context) {
+	config, err := s.network.Get(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "config_unavailable", err.Error())
+		writeError(c, http.StatusInternalServerError, "config_unavailable", err.Error())
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(config.Generation, 10))
-	writeJSON(w, http.StatusOK, map[string]any{"generation": config.Generation, "lan": config.LAN, "dhcp": config.DHCP, "forwarding": config.Forwarding})
+	c.Header("ETag", strconv.FormatInt(config.Generation, 10))
+	c.JSON(http.StatusOK, gin.H{"generation": config.Generation, "lan": config.LAN, "dhcp": config.DHCP, "forwarding": config.Forwarding})
 }
 
-func (s *Server) saveNetworkSettings(w http.ResponseWriter, r *http.Request) {
-	expected, ok := ifMatch(w, r)
+func (s *Server) saveNetworkSettings(c *gin.Context) {
+	expected, ok := ifMatch(c)
 	if !ok {
 		return
 	}
 	var settings domain.NetworkSettings
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&settings); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+	if err := bindJSON(c, &settings); err != nil {
+		writeError(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
-	generation, err := s.network.Save(r.Context(), expected, settings)
+	generation, err := s.network.Save(c.Request.Context(), expected, settings)
 	if err != nil {
-		s.writeServiceError(w, err)
+		s.writeServiceError(c, err)
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(generation, 10))
-	writeJSON(w, http.StatusOK, map[string]any{"generation": generation})
+	c.Header("ETag", strconv.FormatInt(generation, 10))
+	c.JSON(http.StatusOK, gin.H{"generation": generation})
 }
 
-func (s *Server) validateChangeSet(w http.ResponseWriter, r *http.Request) {
-	result, err := s.network.Validate(r.Context())
+func (s *Server) validateChangeSet(c *gin.Context) {
+	result, err := s.network.Validate(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "validation_unavailable", err.Error())
+		writeError(c, http.StatusInternalServerError, "validation_unavailable", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	c.JSON(http.StatusOK, result)
 }
 
-func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	snapshot, views, err := s.interfaces.List(r.Context())
+func (s *Server) status(c *gin.Context) {
+	snapshot, views, err := s.interfaces.List(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "discovery_failed", err.Error())
+		writeError(c, http.StatusInternalServerError, "discovery_failed", err.Error())
 		return
 	}
 	missing := 0
@@ -140,83 +175,94 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			missing++
 		}
 	}
-	active, err := s.changesets.Active(r.Context())
+	active, err := s.changesets.Active(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "changeset_unavailable", err.Error())
+		writeError(c, http.StatusInternalServerError, "changeset_unavailable", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": health(missing), "generation": snapshot.Generation, "interfaces": len(views), "missingBindings": missing, "activeChangeSet": active})
+	c.JSON(http.StatusOK, gin.H{"status": health(missing), "generation": snapshot.Generation, "interfaces": len(views), "missingBindings": missing, "activeChangeSet": active})
 }
 
-func (s *Server) config(w http.ResponseWriter, r *http.Request) {
-	snapshot, _, err := s.interfaces.List(r.Context())
+func (s *Server) config(c *gin.Context) {
+	snapshot, _, err := s.interfaces.List(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "config_unavailable", err.Error())
+		writeError(c, http.StatusInternalServerError, "config_unavailable", err.Error())
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(snapshot.Generation, 10))
-	writeJSON(w, http.StatusOK, snapshot)
+	c.Header("ETag", strconv.FormatInt(snapshot.Generation, 10))
+	c.JSON(http.StatusOK, snapshot)
 }
 
-func (s *Server) listInterfaces(w http.ResponseWriter, r *http.Request) {
-	snapshot, views, err := s.interfaces.List(r.Context())
+func (s *Server) listInterfaces(c *gin.Context) {
+	snapshot, views, err := s.interfaces.List(c.Request.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "discovery_failed", err.Error())
+		writeError(c, http.StatusInternalServerError, "discovery_failed", err.Error())
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(snapshot.Generation, 10))
-	writeJSON(w, http.StatusOK, map[string]any{"generation": snapshot.Generation, "items": views})
+	c.Header("ETag", strconv.FormatInt(snapshot.Generation, 10))
+	c.JSON(http.StatusOK, gin.H{"generation": snapshot.Generation, "items": views})
 }
 
-func (s *Server) manageInterface(w http.ResponseWriter, r *http.Request) {
-	expected, ok := ifMatch(w, r)
+func (s *Server) manageInterface(c *gin.Context) {
+	expected, ok := ifMatch(c)
 	if !ok {
 		return
 	}
 	var request domain.InterfaceConfigRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+	if err := bindJSON(c, &request); err != nil {
+		writeError(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
-	generation, item, err := s.interfaces.Manage(r.Context(), expected, r.PathValue("observedID"), request)
+	generation, item, err := s.interfaces.Manage(c.Request.Context(), expected, c.Param("id"), request)
 	if err != nil {
-		s.writeServiceError(w, err)
+		s.writeServiceError(c, err)
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(generation, 10))
-	writeJSON(w, http.StatusAccepted, map[string]any{"generation": generation, "interface": item})
+	c.Header("ETag", strconv.FormatInt(generation, 10))
+	c.JSON(http.StatusAccepted, gin.H{"generation": generation, "interface": item})
 }
 
-func (s *Server) unmanageInterface(w http.ResponseWriter, r *http.Request) {
-	expected, ok := ifMatch(w, r)
+func (s *Server) unmanageInterface(c *gin.Context) {
+	expected, ok := ifMatch(c)
 	if !ok {
 		return
 	}
-	generation, err := s.interfaces.Unmanage(r.Context(), expected, r.PathValue("id"))
+	generation, err := s.interfaces.Unmanage(c.Request.Context(), expected, c.Param("id"))
 	if err != nil {
-		s.writeServiceError(w, err)
+		s.writeServiceError(c, err)
 		return
 	}
-	w.Header().Set("ETag", strconv.FormatInt(generation, 10))
-	w.WriteHeader(http.StatusNoContent)
+	c.Header("ETag", strconv.FormatInt(generation, 10))
+	c.Status(http.StatusNoContent)
 }
 
-func (s *Server) writeServiceError(w http.ResponseWriter, err error) {
+func (s *Server) writeServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, store.ErrGenerationConflict):
-		writeError(w, http.StatusConflict, "generation_conflict", "the configuration was modified; refresh before trying again")
+		writeError(c, http.StatusConflict, "generation_conflict", "the configuration was modified; refresh before trying again")
+	case errors.Is(err, store.ErrActiveChangeSet):
+		writeError(c, http.StatusConflict, "changeset_active", "configuration editing is locked while a changeset is active")
+	case errors.Is(err, store.ErrChangeSetStateConflict):
+		writeError(c, http.StatusConflict, "changeset_state_conflict", "the changeset state changed; refresh before trying again")
+	case errors.Is(err, store.ErrConfirmationExpired):
+		writeError(c, http.StatusConflict, "confirmation_expired", "the confirmation deadline expired and the changeset must be rolled back")
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "the requested interface was not found")
+		writeError(c, http.StatusNotFound, "not_found", "the requested resource was not found")
 	default:
-		writeError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		writeError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	}
 }
 
-func ifMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	value := strings.Trim(r.Header.Get("If-Match"), `"`)
+func bindJSON(c *gin.Context, value any) error {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	return c.ShouldBindJSON(value)
+}
+
+func ifMatch(c *gin.Context) (int64, bool) {
+	value := strings.Trim(c.GetHeader("If-Match"), `"`)
 	generation, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || generation < 0 {
-		writeError(w, http.StatusPreconditionRequired, "if_match_required", "a non-negative If-Match generation is required")
+		writeError(c, http.StatusPreconditionRequired, "if_match_required", "a non-negative If-Match generation is required")
 		return 0, false
 	}
 	return generation, true
@@ -228,25 +274,42 @@ func health(missing int) string {
 	}
 	return "healthy"
 }
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]any{"code": code, "message": message})
+
+func writeError(c *gin.Context, status int, code, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
 }
 
-func (s *Server) withJSON(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		next.ServeHTTP(w, r)
-	})
+func (s *Server) notFound(c *gin.Context) {
+	if s.web != nil && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
+		s.web.ServeHTTP(c.Writer, c.Request)
+		return
+	}
+	writeError(c, http.StatusNotFound, "not_found", "the requested endpoint was not found")
 }
-func (s *Server) withRequestLog(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+
+func (s *Server) securityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Next()
+	}
+}
+
+func (s *Server) requestLog() gin.HandlerFunc {
+	return func(c *gin.Context) {
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		s.logger.Debug("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start))
+		c.Next()
+		s.logger.Debug("request",
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+			"status", c.Writer.Status(),
+			"duration", time.Since(start),
+		)
+	}
+}
+
+func (s *Server) recovery() gin.HandlerFunc {
+	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
+		s.logger.Error("panic while serving request", "method", c.Request.Method, "path", c.Request.URL.Path, "error", recovered)
+		writeError(c, http.StatusInternalServerError, "internal_error", "an internal server error occurred")
 	})
 }

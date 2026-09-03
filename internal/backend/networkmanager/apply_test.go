@@ -3,6 +3,8 @@ package networkmanager
 import (
 	"context"
 	"testing"
+
+	"routeforge/internal/domain"
 )
 
 type call struct {
@@ -34,5 +36,19 @@ func TestApplierUsesMachineReadableConnectionDiscovery(t *testing.T) {
 	}
 	if runner.calls[1].args[1] != "add" {
 		t.Fatalf("second command = %#v, want connection add", runner.calls[1])
+	}
+}
+
+func TestDHCPWANExplicitlyClearsPreviousStaticProperties(t *testing.T) {
+	profile := wan(domain.ManagedInterface{
+		ID:   "wan",
+		IPv4: domain.IPv4Config{Method: domain.IPv4DHCP},
+		MTU:  1500,
+	}, "wan0")
+	for _, key := range []string{"ipv4.addresses", "ipv4.gateway", "ipv4.dns"} {
+		value, exists := profile.Properties[key]
+		if !exists || value != "" {
+			t.Fatalf("DHCP property %s = %q, exists=%v; want explicit empty value", key, value, exists)
+		}
 	}
 }

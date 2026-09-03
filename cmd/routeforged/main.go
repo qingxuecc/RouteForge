@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"routeforge/internal/discovery"
 	"routeforge/internal/service"
 	"routeforge/internal/store"
+	"routeforge/internal/webui"
 )
 
 func main() {
@@ -20,12 +20,17 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	db, err := sql.Open("sqlite", *databasePath)
+	db, err := store.OpenSQLite(*databasePath)
 	if err != nil {
 		logger.Error("open database", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error("access database connection", "error", err)
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
 
 	repository := store.NewSQLiteRepository(db)
 	if err := repository.Migrate(context.Background()); err != nil {
@@ -36,7 +41,17 @@ func main() {
 	interfaces := service.NewInterfaceService(repository, discovery.NewSystemDiscoverer())
 	network := service.NewNetworkService(repository)
 	changesets := service.NewChangeSetService(repository)
-	server := api.NewServer(interfaces, network, changesets, logger)
+	serverOptions := []api.Option{}
+	assets, embedded, err := webui.Assets()
+	if err != nil {
+		logger.Error("load embedded web UI", "error", err)
+		os.Exit(1)
+	}
+	if embedded {
+		serverOptions = append(serverOptions, api.WithWebUI(assets))
+		logger.Info("embedded web UI enabled", "url", "http://"+*addr)
+	}
+	server := api.NewServer(interfaces, network, changesets, logger, serverOptions...)
 	logger.Info("RouteForge API started", "address", *addr)
 	if err := http.ListenAndServe(*addr, server.Handler()); err != nil {
 		logger.Error("serve API", "error", err)

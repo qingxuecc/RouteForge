@@ -83,6 +83,12 @@ func validate(config domain.ConfigSnapshot) []Diagnostic {
 			diagnostics = append(diagnostics, errorAt("lan.cidr", "lan_too_small", "LAN prefix must provide client addresses"))
 		}
 		validateDHCP(&diagnostics, config.DHCP, lanPrefix)
+		if wan != nil && wan.IPv4.Method == domain.IPv4Static {
+			wanPrefix, err := netip.ParsePrefix(wan.IPv4.CIDR)
+			if err == nil && wanPrefix.Addr().Is4() && lanPrefix.Overlaps(wanPrefix) {
+				diagnostics = append(diagnostics, errorAt("interfaces."+wan.ID+".ipv4.cidr", "wan_lan_overlap", "WAN and LAN IPv4 subnets must not overlap"))
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for _, id := range config.LAN.PortInterfaceIDs {
@@ -114,8 +120,14 @@ func validateStaticWAN(diagnostics *[]Diagnostic, item domain.ManagedInterface) 
 	if err != nil || !prefix.Addr().Is4() {
 		*diagnostics = append(*diagnostics, errorAt("interfaces."+item.ID+".ipv4.cidr", "invalid_wan_cidr", "static WAN requires an IPv4 CIDR"))
 	}
-	if _, err := netip.ParseAddr(item.IPv4.Gateway); err != nil {
+	if gateway, err := netip.ParseAddr(item.IPv4.Gateway); err != nil || !gateway.Is4() {
 		*diagnostics = append(*diagnostics, errorAt("interfaces."+item.ID+".ipv4.gateway", "invalid_wan_gateway", "static WAN requires an IPv4 gateway"))
+	}
+	for _, value := range item.IPv4.DNS {
+		if address, err := netip.ParseAddr(value); err != nil || !address.Is4() {
+			*diagnostics = append(*diagnostics, errorAt("interfaces."+item.ID+".ipv4.dns", "invalid_wan_dns", "static WAN DNS servers must be IPv4 addresses"))
+			break
+		}
 	}
 }
 
@@ -131,9 +143,17 @@ func validateDHCP(diagnostics *[]Diagnostic, dhcp domain.DHCPConfig, lan netip.P
 	}
 	if !lan.Contains(start) || !lan.Contains(end) || start.Compare(end) > 0 {
 		*diagnostics = append(*diagnostics, errorAt("dhcp", "dhcp_range_outside_lan", "DHCP range must be ordered and fully inside the LAN CIDR"))
+	} else if start.Compare(lan.Addr()) <= 0 && end.Compare(lan.Addr()) >= 0 {
+		*diagnostics = append(*diagnostics, errorAt("dhcp", "dhcp_range_contains_router", "DHCP range must not include the LAN router address"))
 	}
 	if dhcp.Lease == "" {
 		*diagnostics = append(*diagnostics, errorAt("dhcp.lease", "lease_required", "DHCP lease duration is required"))
+	}
+	for _, value := range dhcp.UpstreamDNS {
+		if address, err := netip.ParseAddr(value); err != nil || !address.Is4() {
+			*diagnostics = append(*diagnostics, errorAt("dhcp.upstreamDns", "invalid_upstream_dns", "upstream DNS servers must be IPv4 addresses"))
+			break
+		}
 	}
 }
 

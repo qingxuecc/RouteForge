@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from './api'
-import type { InterfacePurpose, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult } from './types'
+import type { ChangeSet, InterfacePurpose, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult } from './types'
 
 const interfaces = ref<InterfaceView[]>([])
 const status = ref<StatusResponse | null>(null)
@@ -13,6 +13,7 @@ const selected = ref<InterfaceView | null>(null)
 const staticDNS = ref('')
 const settings = ref<NetworkSettings>({ lan: { bridgeName: 'br-lan', cidr: '10.10.1.1/24', portInterfaceIds: [] }, dhcp: { enabled: true, rangeStart: '10.10.1.100', rangeEnd: '10.10.1.200', lease: '12h', domain: 'lan', upstreamDns: [] }, forwarding: { enabled: true } })
 const validation = ref<ValidationResult | null>(null)
+const frozenChangeSet = ref<ChangeSet | null>(null)
 const form = reactive<ManageRequest>({
   displayName: '',
   purpose: 'wan',
@@ -36,6 +37,11 @@ watch(() => form.purpose, (purpose) => {
   }
 })
 
+watch(settings, () => {
+  validation.value = null
+  frozenChangeSet.value = null
+}, { deep: true })
+
 async function load(): Promise<void> {
   loading.value = true
   message.value = ''
@@ -45,6 +51,8 @@ async function load(): Promise<void> {
     interfaces.value = nextInterfaces.items
     generation.value = nextInterfaces.generation
     settings.value = { lan: nextSettings.lan, dhcp: nextSettings.dhcp, forwarding: nextSettings.forwarding }
+    validation.value = null
+    frozenChangeSet.value = null
   } catch (error) {
     message.value = error instanceof Error ? error.message : '无法连接 RouteForge API'
   } finally {
@@ -59,6 +67,7 @@ async function saveNetwork(): Promise<void> {
     const response = await api.saveNetworkSettings(generation.value, settings.value)
     generation.value = response.generation
     validation.value = null
+    frozenChangeSet.value = null
     message.value = 'LAN 与 DHCP 草稿已保存，尚未修改主机网络。'
   } catch (error) {
     message.value = error instanceof Error ? error.message : '保存失败'
@@ -70,9 +79,26 @@ async function saveNetwork(): Promise<void> {
 async function previewPlan(): Promise<void> {
   try {
     validation.value = await api.validate()
+    frozenChangeSet.value = null
     message.value = validation.value.valid ? '校验通过：以下步骤只作预览，尚未执行。' : '草稿存在错误，无法创建变更计划。'
   } catch (error) {
     message.value = error instanceof Error ? error.message : '校验失败'
+  }
+}
+
+async function freezeChangeSet(): Promise<void> {
+  if (!validation.value?.valid) return
+  const hasWarnings = validation.value.diagnostics.some((diagnostic) => diagnostic.severity === 'warning')
+  if (hasWarnings && !confirm('计划包含警告。确认已阅读风险并继续冻结 ChangeSet？')) return
+  submitting.value = true
+  message.value = ''
+  try {
+    frozenChangeSet.value = await api.createChangeSet(generation.value, hasWarnings)
+    message.value = 'ChangeSet 已冻结；当前版本只保存配置与计划，不会执行主机网络变更。'
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '冻结 ChangeSet 失败'
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -190,6 +216,10 @@ onMounted(load)
         <h3>{{ validation.valid ? '计划预览' : '校验问题' }}</h3>
         <p v-for="diagnostic in validation.diagnostics" :key="diagnostic.code + diagnostic.path" :class="diagnostic.severity">{{ diagnostic.path }}：{{ diagnostic.message }}</p>
         <ol v-if="validation.valid"><li v-for="step in validation.steps" :key="step.id"><strong>{{ step.kind }}</strong> · {{ step.summary }} <small>风险：{{ step.risk }}</small></li></ol>
+        <div v-if="validation.valid" class="actions">
+          <button type="button" :disabled="submitting || frozenChangeSet !== null" @click="freezeChangeSet">{{ frozenChangeSet ? '已冻结' : '冻结 ChangeSet' }}</button>
+        </div>
+        <p v-if="frozenChangeSet" class="notice">ChangeSet {{ frozenChangeSet.id }} · {{ frozenChangeSet.state }}。未执行任何系统变更。</p>
       </div>
     </section>
 

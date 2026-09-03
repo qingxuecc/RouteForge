@@ -1,4 +1,4 @@
-import type { InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, StatusResponse, ValidationResult } from './types'
+import type { ChangeSet, InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, StatusResponse, ValidationResult } from './types'
 
 export class APIError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -37,4 +37,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   validate: () => request<ValidationResult>('/api/v1/changesets/validate', { method: 'POST' }),
+  createChangeSet: (generation: number, acknowledgeWarnings: boolean) =>
+    request<ChangeSet>('/api/v1/changesets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(generation) },
+      body: JSON.stringify({ acknowledgeWarnings }),
+    }),
 }
