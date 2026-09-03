@@ -4,7 +4,7 @@
 > 基线提交：`2ad3d0d docs: add Linux development handoff`（工作区包含后续 M3 开发）
 > GitHub：`git@github.com:qingxuecc/RouteForge.git`
 > 当前分支：`master`
-> 当前执行位置：`M3.5`，端到端本机健康检查代码已完成，下一步进行 Debian 集成与故障注入；M3.1–M3.4 已完成
+> 当前执行位置：`M3.6`，接入守护进程、执行 API 与重启恢复调度；M3.1–M3.5 已完成
 
 ## 1. 项目目标
 
@@ -23,8 +23,8 @@ RouteForge 是标准 Linux 网络组件的路由器控制平面。目标是在�
 | M2：配置模型与计划 | 已实现 | LAN bridge、DHCP、IPv4 forwarding、静态/DHCP WAN 草稿，校验与计划预览；阻止 WAN/LAN 重叠和 DHCP 池包含路由器地址 |
 | M2：Linux 工件适配 | 已实现但未接入 HTTP | 已有 NetworkManager、nftables、dnsmasq、sysctl 渲染器与 applier |
 | M3：ChangeSet 基础 | 已实现 | 配置/计划冻结、快照持久化、原子状态迁移、单活互斥、应用期间草稿锁定、通用执行服务和超时回滚入口已实现 |
-| M3：Linux 事务参与者 | 已实现但未接入守护进程 | 四类参与者均实现快照、应用、端到端本机健康检查和恢复；工厂按 NetworkManager → sysctl → nftables → dnsmasq 组装，事务失败时逆序恢复 |
-| M3：安全应用闭环 | 未完成 | 仍缺执行服务接线、Debian 故障注入、HTTP 执行端点、守护进程超时调度和审计 |
+| M3：Linux 事务参与者 | 已实现并通过隔离集成测试 | 四类参与者均实现快照、应用、端到端本机健康检查和恢复；工厂按 NetworkManager → sysctl → nftables → dnsmasq 组装，事务失败时逆序恢复 |
+| M3：安全应用闭环 | 未完成 | namespace 故障注入已通过；仍缺守护进程接线、HTTP 执行端点、启动/周期性超时调度和审计 |
 | 单二进制打包 | 已实现 | `scripts/build.sh` 构建 Vue 并通过 Go embed 生成同时提供 SPA 与 API 的二进制及 tar.gz/checksum |
 | 后端框架优化 | 已实现 | HTTP 路由和中间件已迁移至 Gin；SQLite repository 已迁移至 GORM，并保留纯 Go/无 CGO 发布构建 |
 | 认证/RBAC、Docker 发现、Debian 包 | 未开始 | 保留在后续 M3/M4/M5 |
@@ -53,10 +53,15 @@ web/                         Vue 3 + TypeScript（Vite）管理界面
 
 - `internal/transaction/transaction.go`：事务抽象；失败时按反序恢复。
 - `internal/service/changeset.go`：冻结经验证的配置与计划。
-- `internal/service/changeset_execution.go`：持久化快照后执行、确认、主动/超时回滚的 M3 服务；尚未注入守护进程。
-- `internal/backend/*/participant.go`：NetworkManager、nftables、dnsmasq、sysctl 的快照、应用、端到端本机健康检查和恢复。
+- `internal/service/changeset_execution.go`、`changeset_recovery.go`、`changeset_frozen.go`：分别负责安全应用、确认/回滚和冻结数据校验；尚未注入守护进程。
+- `internal/backend/*/participant.go`：参与者生命周期编排；复杂的快照、健康检查和协议校验按职责放在同包的 `snapshot.go`、`health.go` 等文件。
 - `internal/backend/linux/factory.go`：按 MAC 解析当前 ifname，渲染工件并以安全顺序创建事务参与者。
 - `internal/backend/filetxn/file.go`：同目录临时文件、`fsync`、原子重命名和文件模式恢复。
+- `internal/store/`：SQLite 连接、迁移、配置仓储、ChangeSet 仓储和 GORM 映射按变化原因拆分。
+- `internal/api/`：Gin 路由装配、资源处理器、响应映射和中间件分文件组织。
+- `web/src/components/`：接口列表、网络设置表单与纳管弹窗；`App.vue` 只负责页面状态和 API 协调。
+- `test/integration/m35_linux_test.go`、`m35_runner_test.go`、`m35_fixtures_test.go`：分别负责 M3.5 场景、隔离运行器和断言夹具。
+- `scripts/test-m35-integration.sh`：创建一次性 user/network/mount namespace、veth、独立 D-Bus/NetworkManager 并运行 M3.5 测试。
 - `scripts/build.sh`：构建 Vue、临时装载 embed 资源、编译单二进制并生成发布压缩包。
 
 ## 4. Linux 开发环境准备
@@ -126,13 +131,12 @@ Linux 上未来运行真实事务参与者时需要：`NetworkManager`/`nmcli`�
 
 ## 7. 推荐的下一步：完成 M3
 
-当前从 **M3.5** 开始，按以下顺序继续，保持每一步可测试：
+当前从 **M3.6** 开始，按以下顺序继续，保持每一步可测试：
 
-1. **M3.5（当前）**：LAN bridge 地址、WAN 默认路由、`ip_forward`、RouteForge nft 表、dnsmasq 服务/监听和 DNS 查询健康检查代码已完成；在 Debian VM/network namespace 内把真实参与者注入现有 `ChangeSetExecutionService`。
-2. **M3.5 验证闸门**：覆盖应用失败、健康检查失败、进程重启和回滚失败的故障注入；验证 NetworkManager keyfile 权限、nftables 原子替换和服务恢复；闸门通过前不得开放改网 API。
-3. **M3.6**：暴露 apply、confirm、rollback HTTP 端点；只有 `pending_confirmation` 可确认。
-4. **M3.6**：在守护进程启动和后台 ticker 中调用现有过期回滚入口，确保重启后继续处理持久化 deadline。
-5. **M3.7**：增加 `audit_events`，为每次 ChangeSet 保存操作者、结果和脱敏诊断，并实现管理会话 keepalive。
+1. **M3.6（当前）**：把真实 `ParticipantFactory` 注入守护进程，暴露 apply、confirm、rollback HTTP 端点；只有 `pending_confirmation` 可确认。
+2. **M3.6**：在守护进程启动和后台 ticker 中调用现有过期回滚入口，确保重启后继续处理持久化 deadline。
+3. **M3.6 回归**：API 层只调用 `ChangeSetExecutionService`，补齐并发执行、客户端断开、超时和错误映射测试，不提供绕开事务的立即应用路径。
+4. **M3.7**：增加 `audit_events`，为每次 ChangeSet 保存操作者、结果和脱敏诊断，并实现管理会话 keepalive。
 
 ## 8. 测试与已知限制
 
@@ -142,11 +146,12 @@ Linux 上未来运行真实事务参与者时需要：`NetworkManager`/`nmcli`�
 go test ./...
 cd web && npm run build
 ./scripts/build.sh
+./scripts/test-m35-integration.sh
 ```
 
-已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、活跃互斥、确认截止、主动与超时回滚、事务逆序恢复、SPA fallback/缓存/API 隔离。单二进制已验证首页、深链接、哈希静态资源和状态 API。
+已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、活跃互斥、确认截止、主动与超时回滚、事务逆序恢复、SPA fallback/缓存/API 隔离。M3.5 隔离集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。单二进制已验证首页、深链接、哈希静态资源和状态 API。
 
-尚未做 Linux 集成验证。当前 `discovery.SystemDiscoverer` 只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权；这必须在 Linux M1 完善阶段补上。真实 `transaction.Participant` 和本机健康探测已实现，但尚未挂接到守护进程，也未经过 Debian VM 故障注入，因此不应将当前代码当作已可安全改网的路由器管理工具。
+已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；namespace 测试以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。真实参与者尚未挂接到守护进程，因此当前 API 仍不会改网，也不应将当前代码当作已可部署的路由器管理工具。
 
 ## 9. Git 与密钥说明
 

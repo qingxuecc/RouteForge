@@ -169,7 +169,7 @@ Planner 只接受已经通过领域校验的草稿，输出稳定排序步骤：
 3. 创建/更新 bridge、bridge ports、WAN profile 与地址配置。
 4. 开启 IPv4 forwarding。
 5. 渲染并语法检查 RouteForge nftables 表，原子加载。
-6. 渲染 dnsmasq include，执行 `dnsmasq --test`，重载 dnsmasq。
+6. 渲染 dnsmasq include，执行 `dnsmasq --test`，重启 dnsmasq（SIGHUP 不会重新读取主配置）。
 7. 执行健康检查，进入等待确认。
 
 计划每一步包含 `id`、`kind`、`summary`、`risk`、`resourceIds`、`reversible` 和展示用 diff。前端不得把展示用 diff 作为执行指令。
@@ -200,7 +200,7 @@ filter 的 forward base chain 默认 `policy accept`：先允许已建立连接�
 
 ### 8.3 dnsmasq 与 sysctl
 
-仅生成 `/etc/dnsmasq.d/routeforge.conf`，用临时文件验证后原子替换。内容绑定 LAN bridge，包含 DHCP pool、router/DNS option、本地域与上游 DNS。重载后通过 systemd active 状态、socket 监听与本地 DNS 查询验证。IPv4 forwarding 采用 `/etc/sysctl.d/90-routeforge.conf`；写入及 `sysctl --system` 之前均纳入快照。
+仅生成 `/etc/dnsmasq.d/routeforge.conf`，用临时文件验证后原子替换。内容绑定 LAN bridge，包含 DHCP pool、router/DNS option、本地域与上游 DNS。重启后通过 systemd active 状态、socket 监听与本地 DNS 查询验证；不能使用只发送 SIGHUP 的 reload，因为 dnsmasq 不会据此重新读取主配置。IPv4 forwarding 采用 `/etc/sysctl.d/90-routeforge.conf`；写入及 `sysctl --system` 之前均纳入快照。
 
 ### 8.4 Docker
 

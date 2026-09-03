@@ -1,6 +1,6 @@
 # RouteForge
 
-RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片：只读接口发现、草稿接口纳管、LAN bridge/DHCP/IPv4 forwarding 草稿、校验与变更计划预览，以及 Vue 3 + TypeScript 管理界面。M3 已具备冻结 ChangeSet、持久化后端快照、状态迁移、活跃互斥、应用/确认/回滚服务，以及 NetworkManager、sysctl、nftables、dnsmasq 的真实事务参与者和工厂。
+RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片，以及 M3.1–M3.5 的 ChangeSet、持久化快照、状态迁移、活跃互斥、应用/确认/回滚服务、真实 Linux 事务参与者、端到端本机健康检查和隔离故障注入。
 
 当前守护进程仍未注入真实事务参与者，也没有暴露应用、确认或回滚端点，因此 API 不会修改 NetworkManager、nftables、dnsmasq、sysctl 或 Docker。接口纳管和网络设置只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。
 
@@ -60,3 +60,13 @@ npm run build
 - `GET /api/v1/changesets/{id}`
 
 接口以 RouteForge UUID 和 MAC 地址绑定；Linux 接口名仅作运行态展示，因此即使 WAN 名称改变，也不会自动绑定到另一张网卡。
+
+## M3.5 隔离集成测试
+
+在安装 NetworkManager、nftables、dnsmasq、iproute2、procps、D-Bus 和 util-linux，并允许创建 user/network/mount namespace 的 Debian 主机上运行：
+
+```bash
+./scripts/test-m35-integration.sh
+```
+
+脚本只在一次性 namespace 中创建 veth、独立 D-Bus/NetworkManager、nftables 和 dnsmasq 状态；覆盖应用失败、健康检查失败、进程重启后的超时回滚、回滚失败、NetworkManager keyfile 权限以及外部 nftables 表所有权。

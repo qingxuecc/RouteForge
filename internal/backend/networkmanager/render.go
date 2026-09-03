@@ -53,7 +53,7 @@ func bridge(lan domain.LANConfig) Profile {
 func bridgePort(id, ifname, bridgeName string) Profile {
 	return Profile{ID: "routeforge:port:" + id, Type: "ethernet", IfName: ifname, Properties: map[string]string{
 		"connection.id": "routeforge:port:" + id, "connection.type": "ethernet", "connection.interface-name": ifname,
-		"connection.controller": bridgeName, "connection.port-type": "bridge", "ipv4.method": "disabled", "ipv6.method": "ignore",
+		"connection.controller": bridgeName, "connection.port-type": "bridge",
 	}}
 }
 

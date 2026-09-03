@@ -39,7 +39,10 @@ func (a Applier) Apply(ctx context.Context, config string) error {
 	if err := os.Rename(stagedPath, a.includePath); err != nil {
 		return fmt.Errorf("install dnsmasq include: %w", err)
 	}
-	if _, err := a.runner.Run(ctx, "systemctl", "reload", "dnsmasq"); err != nil {
+	// Debian's dnsmasq ExecReload sends SIGHUP, but dnsmasq explicitly does
+	// not re-read its configuration file on SIGHUP. A restart is therefore
+	// required after replacing the managed include.
+	if _, err := a.runner.Run(ctx, "systemctl", "restart", "dnsmasq"); err != nil {
 		return err
 	}
 	return nil

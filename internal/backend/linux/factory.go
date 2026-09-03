@@ -66,7 +66,7 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 	if err != nil {
 		return nil, fmt.Errorf("discover interfaces for ChangeSet: %w", err)
 	}
-	interfaceNames, err := resolveInterfaceNames(config.Interfaces, observed)
+	interfaceNames, err := resolveInterfaceNames(config.Interfaces, observed, config.LAN.BridgeName)
 	if err != nil {
 		return nil, err
 	}
@@ -131,9 +131,14 @@ func configuredWAN(interfaces []domain.ManagedInterface) domain.ManagedInterface
 	return domain.ManagedInterface{}
 }
 
-func resolveInterfaceNames(managed []domain.ManagedInterface, observed []domain.ObservedInterface) (map[string]string, error) {
+func resolveInterfaceNames(managed []domain.ManagedInterface, observed []domain.ObservedInterface, managedBridgeName string) (map[string]string, error) {
 	observedByMAC := make(map[string]string, len(observed))
 	for _, item := range observed {
+		// A Linux bridge commonly inherits a port's MAC. It is a RouteForge
+		// synthetic interface, never a candidate for a managed physical port.
+		if item.IfName == managedBridgeName {
+			continue
+		}
 		mac, err := canonicalMAC(item.MAC)
 		if err != nil {
 			continue

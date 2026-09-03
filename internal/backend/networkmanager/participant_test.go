@@ -83,7 +83,7 @@ func TestParticipantHealthChecksLANAddressAndWANDefaultRoute(t *testing.T) {
 	runner := &scriptedRunner{results: []scriptedResult{
 		{output: "routeforge:bridge:br-lan\nrouteforge:wan:one"},
 		{output: `[{"ifname":"br-lan","addr_info":[{"family":"inet","local":"10.10.1.1","prefixlen":24}]}]`},
-		{output: `[{"dst":"default","gateway":"192.0.2.1","dev":"wan0"}]`},
+		{output: `[{"dst":"default","gateway":"192.0.2.1"}]`},
 	}}
 	participant := NewParticipantWithHealth(runner, t.TempDir(), []Profile{
 		{ID: "routeforge:bridge:br-lan"},

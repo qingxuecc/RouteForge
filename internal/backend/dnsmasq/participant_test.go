@@ -25,7 +25,7 @@ func (r *participantRunner) Run(_ context.Context, name string, args ...string) 
 	return nil, r.err
 }
 
-func TestParticipantRestoresIncludeAndReloadsService(t *testing.T) {
+func TestParticipantRestoresIncludeAndRestartsService(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "routeforge.conf")
 	if err := os.WriteFile(path, []byte("# previous RouteForge config\n"), 0o640); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,19 @@ func TestParticipantRestoresIncludeAndReloadsService(t *testing.T) {
 	if string(content) != "# previous RouteForge config\n" {
 		t.Fatalf("restored content = %q", content)
 	}
-	if len(runner.calls) != 2 || runner.calls[0][0] != "dnsmasq" || runner.calls[1][1] != "reload" {
+	if len(runner.calls) != 2 || runner.calls[0][0] != "dnsmasq" || runner.calls[1][1] != "restart" {
+		t.Fatalf("calls = %#v", runner.calls)
+	}
+}
+
+func TestParticipantApplyRestartsService(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routeforge.conf")
+	runner := &participantRunner{}
+	participant := NewParticipant(runner, path, "interface=br-lan\n")
+	if err := participant.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 2 || runner.calls[0][0] != "dnsmasq" || runner.calls[1][1] != "restart" {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
 }

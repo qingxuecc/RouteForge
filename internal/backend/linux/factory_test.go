@@ -61,6 +61,18 @@ func TestParticipantFactoryRejectsDuplicateManagedMAC(t *testing.T) {
 	}
 }
 
+func TestParticipantFactoryIgnoresManagedBridgeWithInheritedPortMAC(t *testing.T) {
+	config := validConfig()
+	factory := NewParticipantFactory(runnerStub{}, discovererStub{items: []domain.ObservedInterface{
+		{IfName: "enp1s0", MAC: "02:00:00:00:00:01"},
+		{IfName: "enp2s0", MAC: "02:00:00:00:00:02"},
+		{IfName: config.LAN.BridgeName, MAC: "02:00:00:00:00:02"},
+	}}, Paths{})
+	if _, err := factory.Build(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func validConfig() domain.ConfigSnapshot {
 	settings := domain.DefaultNetworkSettings()
 	settings.LAN.PortInterfaceIDs = []string{"lan"}

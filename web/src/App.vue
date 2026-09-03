@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from './api'
-import type { ChangeSet, InterfacePurpose, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult } from './types'
+import InterfaceSections from './components/InterfaceSections.vue'
+import ManageInterfaceDialog from './components/ManageInterfaceDialog.vue'
+import NetworkSettingsForm from './components/NetworkSettingsForm.vue'
+import type { ChangeSet, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult } from './types'
 
 const interfaces = ref<InterfaceView[]>([])
 const status = ref<StatusResponse | null>(null)
@@ -145,10 +148,6 @@ async function unmanage(item: InterfaceView): Promise<void> {
   }
 }
 
-function purposeLabel(value: InterfacePurpose): string {
-  return { wan: 'WAN', lan_bridge_port: 'LAN Bridge 端口', unassigned: '未分配' }[value]
-}
-
 onMounted(load)
 </script>
 
@@ -169,76 +168,8 @@ onMounted(load)
       <div v-if="status?.missingBindings" class="warning">{{ status.missingBindings }} 个已纳管接口需要处理</div>
     </section>
 
-    <section>
-      <div class="section-heading"><h2>已纳管</h2><span>{{ managed.length }}</span></div>
-      <p v-if="managed.length === 0" class="empty">尚未纳管任何接口。添加接口只保存草稿，不会立即改动网络。</p>
-      <article v-for="item in managed" :key="item.observedId" class="interface-card">
-        <div><h3>{{ item.managed?.displayName }}</h3><p>{{ item.ifname }} · {{ item.mac }}</p></div>
-        <div class="chips"><span>{{ purposeLabel(item.managed!.purpose) }}</span><span>{{ item.managed?.ipv4.method }}</span></div>
-        <button class="danger" @click="unmanage(item)">解除管理</button>
-      </article>
-    </section>
-
-    <section>
-      <div class="section-heading"><h2>可纳管接口</h2><span>{{ available.length }}</span></div>
-      <article v-for="item in available" :key="item.observedId" class="interface-card">
-        <div><h3>{{ item.ifname }}</h3><p>{{ item.mac }} · MTU {{ item.mtu }} · {{ item.flags.join(', ') || 'unknown' }}</p></div>
-        <button @click="openManage(item)">添加接口</button>
-      </article>
-    </section>
-
-    <section v-if="needsAttention.length">
-      <div class="section-heading"><h2>需要处理</h2><span class="warning">{{ needsAttention.length }}</span></div>
-      <article v-for="item in needsAttention" :key="item.observedId" class="interface-card attention">
-        <div><h3>{{ item.managed?.displayName }}</h3><p>绑定网卡未找到或身份不一致。为避免误绑，系统不会自动切换接口。</p></div>
-        <span class="warning">{{ item.bindingState }}</span>
-      </article>
-    </section>
-
-    <section class="network-form">
-      <div class="section-heading"><h2>LAN Bridge 与 DHCP 草稿</h2><span>M2</span></div>
-      <p>该表单保存期望配置。安全应用、60 秒确认和回滚将在 ChangeSet 阶段启用。</p>
-      <form @submit.prevent="saveNetwork">
-        <div class="field-grid">
-          <label>Bridge 名称<input v-model.trim="settings.lan.bridgeName" required maxlength="15" /></label>
-          <label>LAN IPv4 CIDR<input v-model.trim="settings.lan.cidr" required placeholder="10.10.1.1/24" /></label>
-          <label>DHCP 起始地址<input v-model.trim="settings.dhcp.rangeStart" :disabled="!settings.dhcp.enabled" required /></label>
-          <label>DHCP 结束地址<input v-model.trim="settings.dhcp.rangeEnd" :disabled="!settings.dhcp.enabled" required /></label>
-          <label>租约时长<input v-model.trim="settings.dhcp.lease" :disabled="!settings.dhcp.enabled" required /></label>
-          <label>本地域名<input v-model.trim="settings.dhcp.domain" :disabled="!settings.dhcp.enabled" required /></label>
-        </div>
-        <label class="checkbox"><input v-model="settings.dhcp.enabled" type="checkbox" />启用 dnsmasq DHCP/DNS</label>
-        <label class="checkbox"><input v-model="settings.forwarding.enabled" type="checkbox" />启用 IPv4 转发</label>
-        <fieldset v-if="lanPortCandidates.length"><legend>Bridge 端口</legend><label v-for="item in lanPortCandidates" :key="item.managed!.id" class="checkbox"><input v-model="settings.lan.portInterfaceIds" type="checkbox" :value="item.managed!.id" />{{ item.managed!.displayName }}（{{ item.ifname }}）</label></fieldset>
-        <div class="actions"><button type="submit" :disabled="submitting">保存网络草稿</button><button type="button" class="secondary" @click="previewPlan">校验并预览计划</button></div>
-      </form>
-      <div v-if="validation" class="plan-result">
-        <h3>{{ validation.valid ? '计划预览' : '校验问题' }}</h3>
-        <p v-for="diagnostic in validation.diagnostics" :key="diagnostic.code + diagnostic.path" :class="diagnostic.severity">{{ diagnostic.path }}：{{ diagnostic.message }}</p>
-        <ol v-if="validation.valid"><li v-for="step in validation.steps" :key="step.id"><strong>{{ step.kind }}</strong> · {{ step.summary }} <small>风险：{{ step.risk }}</small></li></ol>
-        <div v-if="validation.valid" class="actions">
-          <button type="button" :disabled="submitting || frozenChangeSet !== null" @click="freezeChangeSet">{{ frozenChangeSet ? '已冻结' : '冻结 ChangeSet' }}</button>
-        </div>
-        <p v-if="frozenChangeSet" class="notice">ChangeSet {{ frozenChangeSet.id }} · {{ frozenChangeSet.state }}。未执行任何系统变更。</p>
-      </div>
-    </section>
-
-    <dialog :open="selected !== null">
-      <form @submit.prevent="manage">
-        <div class="dialog-heading"><h2>添加接口</h2><button type="button" class="icon" @click="selected = null">×</button></div>
-        <p>正在纳管 <strong>{{ selected?.ifname }}</strong>（{{ selected?.mac }}）。此操作只写入草稿。</p>
-        <label>显示名称<input v-model.trim="form.displayName" required maxlength="80" /></label>
-        <label>用途<select v-model="form.purpose"><option value="wan">WAN</option><option value="lan_bridge_port">LAN Bridge 端口</option><option value="unassigned">未分配</option></select></label>
-        <label>IPv4 获取方式<select v-model="form.ipv4.method"><option value="dhcp">DHCP</option><option value="static">静态 IPv4</option><option value="none">不配置</option></select></label>
-        <template v-if="form.ipv4.method === 'static'">
-          <label>静态 IPv4 CIDR<input v-model.trim="form.ipv4.cidr" required placeholder="192.168.1.2/24" /></label>
-          <label>默认网关<input v-model.trim="form.ipv4.gateway" required placeholder="192.168.1.1" /></label>
-          <label>DNS 服务器（逗号分隔）<input v-model.trim="staticDNS" placeholder="1.1.1.1, 8.8.8.8" /></label>
-        </template>
-        <label>MTU<input v-model.number="form.mtu" type="number" min="576" max="9216" /></label>
-        <label class="checkbox"><input v-model="form.defaultRoute" type="checkbox" :disabled="form.purpose !== 'wan'" />作为默认路由</label>
-        <div class="actions"><button type="button" class="secondary" @click="selected = null">取消</button><button :disabled="submitting">{{ submitting ? '保存中…' : '保存草稿' }}</button></div>
-      </form>
-    </dialog>
+    <InterfaceSections :managed="managed" :available="available" :needs-attention="needsAttention" @manage="openManage" @unmanage="unmanage" />
+    <NetworkSettingsForm v-model:settings="settings" :validation="validation" :frozen-change-set="frozenChangeSet" :submitting="submitting" :lan-port-candidates="lanPortCandidates" @save="saveNetwork" @preview="previewPlan" @freeze="freezeChangeSet" />
+    <ManageInterfaceDialog v-model:selected="selected" v-model:form="form" v-model:static-d-n-s="staticDNS" :submitting="submitting" @submit="manage" />
   </main>
 </template>
