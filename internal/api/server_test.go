@@ -123,7 +123,7 @@ func newTestHandler(options ...Option) (http.Handler, *interfaceApplicationStub)
 	network := &networkApplicationStub{snapshot: domain.ConfigSnapshot{Generation: 7}}
 	changesets := &changeSetApplicationStub{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return NewServer(interfaces, network, changesets, logger, options...).Handler(), interfaces
+	return NewServer(interfaces, network, changesets, &changeSetExecutionStub{}, logger, options...).Handler(), interfaces
 }
 
 func performRequest(handler http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {

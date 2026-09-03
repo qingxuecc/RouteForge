@@ -8,8 +8,27 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"routeforge/internal/domain"
 	"routeforge/internal/store"
 )
+
+func (s *Server) writeChangeSetExecutionError(c *gin.Context, item domain.ChangeSet, err error) {
+	switch {
+	case errors.Is(err, store.ErrGenerationConflict),
+		errors.Is(err, store.ErrActiveChangeSet),
+		errors.Is(err, store.ErrChangeSetStateConflict),
+		errors.Is(err, store.ErrConfirmationExpired),
+		errors.Is(err, store.ErrSessionMismatch),
+		errors.Is(err, store.ErrNotFound):
+		s.writeServiceError(c, err)
+	default:
+		c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{
+			"code":      "changeset_execution_failed",
+			"message":   "the changeset operation failed; inspect the returned state and failure details",
+			"changeSet": item,
+		})
+	}
+}
 
 func (s *Server) writeServiceError(c *gin.Context, err error) {
 	switch {
@@ -21,6 +40,8 @@ func (s *Server) writeServiceError(c *gin.Context, err error) {
 		writeError(c, http.StatusConflict, "changeset_state_conflict", "the changeset state changed; refresh before trying again")
 	case errors.Is(err, store.ErrConfirmationExpired):
 		writeError(c, http.StatusConflict, "confirmation_expired", "the confirmation deadline expired and the changeset must be rolled back")
+	case errors.Is(err, store.ErrSessionMismatch):
+		writeError(c, http.StatusForbidden, "session_mismatch", "the changeset belongs to another management session")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "the requested resource was not found")
 	default:

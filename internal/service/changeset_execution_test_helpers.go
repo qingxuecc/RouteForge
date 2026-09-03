@@ -18,17 +18,22 @@ func (f executionFactory) Build(context.Context, domain.ConfigSnapshot) ([]trans
 }
 
 type executionParticipant struct {
-	name       string
-	events     *[]string
-	applyErr   error
-	restoreErr error
-	applyHook  func()
+	name         string
+	events       *[]string
+	applyErr     error
+	restoreErr   error
+	snapshotHook func()
+	snapshotErr  error
+	applyHook    func()
 }
 
 func (p executionParticipant) Name() string { return p.name }
 func (p executionParticipant) Snapshot(context.Context) (json.RawMessage, error) {
 	*p.events = append(*p.events, "snapshot:"+p.name)
-	return json.RawMessage(`{"participant":"` + p.name + `"}`), nil
+	if p.snapshotHook != nil {
+		p.snapshotHook()
+	}
+	return json.RawMessage(`{"participant":"` + p.name + `"}`), p.snapshotErr
 }
 func (p executionParticipant) Apply(context.Context) error {
 	*p.events = append(*p.events, "apply:"+p.name)

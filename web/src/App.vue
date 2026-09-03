@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api } from './api'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { APIError, api } from './api'
 import InterfaceSections from './components/InterfaceSections.vue'
 import ManageInterfaceDialog from './components/ManageInterfaceDialog.vue'
 import NetworkSettingsForm from './components/NetworkSettingsForm.vue'
@@ -12,6 +12,9 @@ const generation = ref(0)
 const loading = ref(true)
 const submitting = ref(false)
 const message = ref('')
+const authenticated = ref(false)
+const bootstrapToken = ref('')
+let keepaliveTimer: number | undefined
 const selected = ref<InterfaceView | null>(null)
 const staticDNS = ref('')
 const settings = ref<NetworkSettings>({ lan: { bridgeName: 'br-lan', cidr: '10.10.1.1/24', portInterfaceIds: [] }, dhcp: { enabled: true, rangeStart: '10.10.1.100', rangeEnd: '10.10.1.200', lease: '12h', domain: 'lan', upstreamDns: [] }, forwarding: { enabled: true } })
@@ -56,11 +59,69 @@ async function load(): Promise<void> {
     settings.value = { lan: nextSettings.lan, dhcp: nextSettings.dhcp, forwarding: nextSettings.forwarding }
     validation.value = null
     frozenChangeSet.value = null
+    authenticated.value = true
   } catch (error) {
+    if (error instanceof APIError && error.status === 401) authenticated.value = false
     message.value = error instanceof Error ? error.message : '无法连接 RouteForge API'
   } finally {
     loading.value = false
   }
+}
+
+function stopKeepalive(): void {
+  if (keepaliveTimer !== undefined) window.clearTimeout(keepaliveTimer)
+  keepaliveTimer = undefined
+}
+
+function scheduleKeepalive(expiresAt: string): void {
+  stopKeepalive()
+  const remaining = Math.max(Date.parse(expiresAt) - Date.now(), 3000)
+  keepaliveTimer = window.setTimeout(refreshSession, Math.max(1000, Math.floor(remaining / 3)))
+}
+
+async function refreshSession(): Promise<void> {
+  try {
+    const session = await api.keepAlive()
+    scheduleKeepalive(session.expiresAt)
+  } catch (error) {
+    stopKeepalive()
+    authenticated.value = false
+    message.value = error instanceof Error ? error.message : '管理会话已失效，请重新登录。'
+  }
+}
+
+async function login(): Promise<void> {
+  submitting.value = true
+  message.value = ''
+  try {
+    const session = await api.createSession(bootstrapToken.value)
+    bootstrapToken.value = ''
+    authenticated.value = true
+    scheduleKeepalive(session.expiresAt)
+    await load()
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '登录失败'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function logout(): Promise<void> {
+  try {
+    await api.deleteSession()
+  } catch {
+    // The local session is treated as closed even if it already expired.
+  }
+  stopKeepalive()
+  authenticated.value = false
+  status.value = null
+  interfaces.value = []
+  message.value = '管理会话已退出；该会话尚未确认的 ChangeSet 将自动回滚。'
+}
+
+async function initialize(): Promise<void> {
+  await load()
+  if (authenticated.value) await refreshSession()
 }
 
 async function saveNetwork(): Promise<void> {
@@ -148,20 +209,31 @@ async function unmanage(item: InterfaceView): Promise<void> {
   }
 }
 
-onMounted(load)
+onMounted(initialize)
+onBeforeUnmount(stopKeepalive)
 </script>
 
 <template>
   <main>
     <header>
       <div>
-        <p class="eyebrow">RouteForge · M1 只读发现与草稿管理</p>
+        <p class="eyebrow">RouteForge · 安全网络变更控制面</p>
         <h1>接口管理</h1>
       </div>
-      <button class="secondary" :disabled="loading" @click="load">刷新发现结果</button>
+      <div v-if="authenticated" class="actions">
+        <button class="secondary" :disabled="loading" @click="load">刷新发现结果</button>
+        <button class="secondary" @click="logout">退出</button>
+      </div>
     </header>
 
     <p v-if="message" class="notice" role="status">{{ message }}</p>
+    <form v-if="!authenticated" class="login-card" @submit.prevent="login">
+      <h2>管理员登录</h2>
+      <p>输入启动时配置的管理员令牌。令牌仅用于建立短期管理会话。</p>
+      <label>管理员令牌<input v-model="bootstrapToken" type="password" autocomplete="current-password" required minlength="32"></label>
+      <button :disabled="submitting">{{ submitting ? '登录中…' : '登录' }}</button>
+    </form>
+    <template v-else>
     <section class="status-card">
       <span class="status-dot" :class="status?.status ?? 'unknown'" />
       <div><strong>{{ status?.status ?? 'loading' }}</strong><small>配置版本 {{ generation }} · 已发现 {{ status?.interfaces ?? 0 }} 个接口</small></div>
@@ -171,5 +243,6 @@ onMounted(load)
     <InterfaceSections :managed="managed" :available="available" :needs-attention="needsAttention" @manage="openManage" @unmanage="unmanage" />
     <NetworkSettingsForm v-model:settings="settings" :validation="validation" :frozen-change-set="frozenChangeSet" :submitting="submitting" :lan-port-candidates="lanPortCandidates" @save="saveNetwork" @preview="previewPlan" @freeze="freezeChangeSet" />
     <ManageInterfaceDialog v-model:selected="selected" v-model:form="form" v-model:static-d-n-s="staticDNS" :submitting="submitting" @submit="manage" />
+    </template>
   </main>
 </template>

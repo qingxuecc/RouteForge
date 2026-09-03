@@ -96,6 +96,8 @@ type changeSetRecord struct {
 	Plan                 string  `gorm:"column:plan;not null"`
 	Config               string  `gorm:"column:config;not null"`
 	WarningsAcknowledged bool    `gorm:"column:warnings_acknowledged;not null;default:false"`
+	Actor                string  `gorm:"column:actor;not null;default:system"`
+	SessionID            string  `gorm:"column:session_id;not null;default:''"`
 	CreatedAtText        string  `gorm:"column:created_at;not null"`
 	ConfirmationDeadline *string `gorm:"column:confirmation_deadline"`
 	Failure              string  `gorm:"column:failure;not null"`
@@ -111,6 +113,8 @@ func changeSetRecordFromDomain(item domain.ChangeSet) changeSetRecord {
 		Plan:                 string(item.Plan),
 		Config:               string(item.Config),
 		WarningsAcknowledged: item.WarningsAcknowledged,
+		Actor:                item.Actor,
+		SessionID:            item.SessionID,
 		CreatedAtText:        item.CreatedAt.UTC().Format(time.RFC3339Nano),
 		ConfirmationDeadline: formatNullableTime(item.ConfirmationDeadline),
 		Failure:              item.Failure,
@@ -129,6 +133,8 @@ func (r changeSetRecord) toDomain() (domain.ChangeSet, error) {
 		Plan:                 json.RawMessage(r.Plan),
 		Config:               json.RawMessage(r.Config),
 		WarningsAcknowledged: r.WarningsAcknowledged,
+		Actor:                r.Actor,
+		SessionID:            r.SessionID,
 		CreatedAt:            createdAt,
 		Failure:              r.Failure,
 	}

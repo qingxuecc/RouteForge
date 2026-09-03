@@ -24,7 +24,7 @@ func (r *SQLiteRepository) CreateChangeSet(ctx context.Context, item domain.Chan
 
 // ClaimChangeSetForApply atomically enforces the base generation and the
 // single-active-ChangeSet rule before moving a validated record to applying.
-func (r *SQLiteRepository) ClaimChangeSetForApply(ctx context.Context, id string) (domain.ChangeSet, error) {
+func (r *SQLiteRepository) ClaimChangeSetForApply(ctx context.Context, id, actor, sessionID string) (domain.ChangeSet, error) {
 	var result domain.ChangeSet
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		record, err := findChangeSet(tx, id)
@@ -44,7 +44,11 @@ func (r *SQLiteRepository) ClaimChangeSetForApply(ctx context.Context, id string
 		if err := requireNoActiveChangeSet(tx); err != nil {
 			return err
 		}
-		update := tx.Model(&changeSetRecord{}).Where("id = ? AND state = ?", id, domain.ChangeSetValidated).Update("state", domain.ChangeSetApplying)
+		update := tx.Model(&changeSetRecord{}).Where("id = ? AND state = ?", id, domain.ChangeSetValidated).Updates(map[string]any{
+			"state":      domain.ChangeSetApplying,
+			"actor":      actor,
+			"session_id": sessionID,
+		})
 		if update.Error != nil {
 			return update.Error
 		}
@@ -52,6 +56,8 @@ func (r *SQLiteRepository) ClaimChangeSetForApply(ctx context.Context, id string
 			return ErrChangeSetStateConflict
 		}
 		record.State = string(domain.ChangeSetApplying)
+		record.Actor = actor
+		record.SessionID = sessionID
 		result, err = record.toDomain()
 		return err
 	})
@@ -89,7 +95,7 @@ func (r *SQLiteRepository) TransitionChangeSet(ctx context.Context, id string, f
 	return result, err
 }
 
-func (r *SQLiteRepository) ConfirmChangeSet(ctx context.Context, id string, now time.Time) (domain.ChangeSet, error) {
+func (r *SQLiteRepository) ConfirmChangeSet(ctx context.Context, id string, now time.Time, sessionID string) (domain.ChangeSet, error) {
 	var result domain.ChangeSet
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		record, err := findChangeSet(tx, id)
@@ -102,6 +108,25 @@ func (r *SQLiteRepository) ConfirmChangeSet(ctx context.Context, id string, now 
 		}
 		if item.State != domain.ChangeSetPendingConfirmation {
 			return ErrChangeSetStateConflict
+		}
+		if item.SessionID != "" && item.SessionID != sessionID {
+			return ErrSessionMismatch
+		}
+		if item.SessionID != "" {
+			var session managementSessionRecord
+			if err := tx.Where("id = ?", item.SessionID).Take(&session).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrSessionMismatch
+				}
+				return err
+			}
+			activeSession, err := session.toDomain()
+			if err != nil {
+				return err
+			}
+			if !activeSession.ExpiresAt.After(now.UTC()) {
+				return ErrSessionMismatch
+			}
 		}
 		if item.ConfirmationDeadline == nil || !item.ConfirmationDeadline.After(now.UTC()) {
 			return ErrConfirmationExpired

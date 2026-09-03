@@ -14,6 +14,7 @@ var ErrNotFound = errors.New("not found")
 var ErrChangeSetStateConflict = errors.New("changeset state conflict")
 var ErrActiveChangeSet = errors.New("another changeset is active")
 var ErrConfirmationExpired = errors.New("changeset confirmation deadline expired")
+var ErrSessionMismatch = errors.New("changeset belongs to another management session")
 
 type SQLiteRepository struct{ db *gorm.DB }
 

@@ -131,7 +131,7 @@ type DHCPBackend interface { Validate(context.Context, DHCPDNSConfig) ([]Diagnos
 | `snapshots` | 加密/压缩的各后端恢复材料与摘要 |
 | `audit_events` | 操作者、动作、对象、前后 generation、结果、脱敏详情 |
 | `interface_bindings` | RouteForge 接口 UUID 与永久 MAC/最后观察结果 |
-| `sessions` | 哈希后的会话令牌、过期时间、最后活动时间 |
+| `management_sessions` | SHA-256 哈希后的会话/CSRF 令牌、来源、过期时间、最后活动时间 |
 
 所有数据库访问经 GORM repository 完成，写入使用 SQLite transaction；为保持无 CGO 单二进制，SQLite dialect 使用 `modernc.org/sqlite`。配置内容、计划及诊断采用 JSON。密码和令牌不写入 JSON、快照或审计详情。
 
@@ -208,10 +208,13 @@ filter 的 forward base chain 默认 `policy accept`：先允许已建立连接�
 
 ## 9. REST API
 
-所有 JSON API 位于 `/api/v1`，错误统一为：`{"code":"...","message":"...","details":[...]}`。写请求须带 `If-Match: <generation>`，除登录外都要求管理员会话。`GET` 响应可使用 `ETag` 表示 generation。
+所有 JSON API 位于 `/api/v1`，错误统一为：`{"code":"...","message":"...","details":[...]}`。修改草稿的请求须带 `If-Match: <generation>`；ChangeSet 执行动作通过持久化状态机的原子迁移控制并发。除登录外都要求管理员会话。`GET` 响应可使用 `ETag` 表示 generation。
 
 | 方法 | 路径 | 行为 |
 |---|---|---|
+| POST | `/session` | 使用启动令牌建立短期管理员会话 |
+| POST | `/session/keepalive` | 延长活动管理会话；浏览器请求须通过 CSRF 校验 |
+| DELETE | `/session` | 注销管理会话；关联的未确认 ChangeSet 将被恢复调度器回滚 |
 | GET | `/status` | 返回健康、活动 ChangeSet、配置 generation 与组件摘要 |
 | GET | `/config` | 获取草稿；`?version=active` 获取已确认配置 |
 | PUT | `/config` | 整体替换草稿，检查 If-Match |
@@ -221,13 +224,14 @@ filter 的 forward base chain 默认 `policy accept`：先允许已建立连接�
 | POST | `/interfaces/{id}/rebind` | 显式绑定到 `observedDeviceId` |
 | POST | `/interfaces/{id}/unmanage` | 解除 RouteForge 管理，需 generation |
 | POST | `/changesets/validate` | 校验草稿并返回诊断与 plan |
-| POST | `/changesets` | 快照并执行变更，返回 pending ChangeSet |
+| POST | `/changesets` | 冻结已经校验的配置与计划，不修改主机 |
 | GET | `/changesets/{id}` | 查询步骤、倒计时、健康和审计摘要 |
+| POST | `/changesets/{id}/apply` | 快照并执行冻结的变更，返回 pending ChangeSet |
 | POST | `/changesets/{id}/confirm` | 保留已应用变更 |
 | POST | `/changesets/{id}/rollback` | 请求主动回滚 |
 | GET | `/dhcp/leases` | dnsmasq 租约及静态保留关联 |
 | GET | `/docker/services` | Docker 网络、容器和 published ports |
-| GET | `/audit` | 分页审计记录 |
+| GET | `/audit?limit=50` | 按时间倒序查询最新审计记录，单次最多 100 条 |
 
 接口纳管请求示例：
 
@@ -261,7 +265,9 @@ If-Match: 12
 
 ## 11. 认证、授权与审计
 
-MVP 提供本地管理员账户，密码使用 Argon2id 哈希；浏览器会话使用 HttpOnly、Secure、SameSite=Strict cookie，CSRF 使用双提交 token。Unix socket 客户端通过文件权限认证。首次仅实现 `admin` 角色，数据模型预留 `viewer` 与 `operator`。
+MVP 使用权限不高于 `0600` 的本地管理员启动令牌文件。启动令牌只在建立会话时校验，不写入数据库或日志；数据库仅保存随机会话令牌和 CSRF token 的 SHA-256 摘要。浏览器会话使用 HttpOnly、SameSite=Strict cookie，CSRF 使用双提交 token；经 HTTPS 反向代理对外监听时强制启用 Secure cookie，未启用时服务只允许监听 loopback。首次仅实现固定 `admin` actor，后续账户体系再引入 Argon2id 密码哈希和 `viewer`、`operator` 角色。
+
+管理会话默认 20 秒失效，Web UI 按剩余 TTL 的约三分之一发送 keepalive 并刷新 cookie。ChangeSet 应用时持久化当前 session id，只有同一活动会话可以确认；会话被注销、失效或丢失时，恢复调度器不等待 60 秒确认截止，立即进入持久化回滚流程。服务端 actor、来源和 request id 全部来自认证中间件上下文，不接收客户端提交的身份字段。
 
 审计事件含时间、actor、来源 IP/transport、request id、动作、对象、变更前后 generation、结果和 ChangeSet id；配置敏感字段仅记录 `redacted`。日志不得包含密码、会话令牌或未来的 PPPoE 凭据。
 

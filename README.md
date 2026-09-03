@@ -1,8 +1,8 @@
 # RouteForge
 
-RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片，以及 M3.1–M3.5 的 ChangeSet、持久化快照、状态迁移、活跃互斥、应用/确认/回滚服务、真实 Linux 事务参与者、端到端本机健康检查和隔离故障注入。
+RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片及 M3 安全应用闭环，包括 ChangeSet、持久化快照、状态迁移、活跃互斥、真实 Linux 事务参与者、重启恢复、管理会话和结构化审计。
 
-当前守护进程仍未注入真实事务参与者，也没有暴露应用、确认或回滚端点，因此 API 不会修改 NetworkManager、nftables、dnsmasq、sysctl 或 Docker。接口纳管和网络设置只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。
+接口纳管和网络设置仍只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。只有认证管理会话显式调用 ChangeSet `apply` 端点，才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl，并进入默认 60 秒确认窗口。确认仅能由发起应用的会话完成；会话中断、确认超时或主动回滚都会恢复持久化快照。
 
 后端使用 Gin 提供 HTTP API，数据访问统一通过 GORM；SQLite dialect 基于 `modernc.org/sqlite` 的纯 Go 实现，因此发布构建仍支持 `CGO_ENABLED=0` 和单二进制交叉编译。
 
@@ -12,7 +12,9 @@ RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。�
 
 ```bash
 ./scripts/build.sh
-./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db
+umask 077
+openssl rand -base64 32 > routeforge-admin.token
+./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
 ```
 
 浏览器访问 `http://127.0.0.1:8080/` 即可使用 Web UI，API 仍位于同源 `/api/v1`。构建产物：
@@ -25,12 +27,16 @@ build/routeforge-linux-amd64.sha256
 
 工具不在 `PATH` 时可指定 `GO_BIN` 和 `NPM_BIN`；已执行过 `npm ci` 时可用 `SKIP_NPM_CI=1`。`GOOS`、`GOARCH` 和 `OUTPUT_DIR` 可覆盖目标平台与输出目录。
 
+首次打开 Web UI 时输入令牌文件中的值。服务只保存会话令牌和 CSRF 令牌的 SHA-256 摘要；Web UI 会在打开期间保活短期会话。`-session-ttl` 可调整失联判定，默认 20 秒。监听非回环地址时必须由 HTTPS 反向代理保护并传入 `-secure-cookies`，否则服务拒绝启动。
+
+守护进程可通过 `-confirmation-timeout` 和 `-rollback-check-interval` 调整确认窗口与超时检查周期；测试或非标准系统布局可通过 `-networkmanager-connections`、`-sysctl-drop-in`、`-dnsmasq-include` 和 `-temporary-directory` 覆盖后端路径。
+
 ## 开发模式
 
 普通 `go run` 不嵌入生成文件，后端与 Vite 分开启动：
 
 ```bash
-go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db
+go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
 ```
 
 ## 启动前端
@@ -49,6 +55,11 @@ npm run build
 
 ## 已提供的 API
 
+除 `POST /api/v1/session` 外，所有 API 都要求有效管理会话；浏览器写请求还必须带双提交 CSRF token。
+
+- `POST /api/v1/session`（用管理员启动令牌建立短期会话）
+- `POST /api/v1/session/keepalive`
+- `DELETE /api/v1/session`
 - `GET /api/v1/status`
 - `GET /api/v1/config`
 - `GET /api/v1/interfaces`
@@ -58,6 +69,10 @@ npm run build
 - `POST /api/v1/changesets/validate`
 - `POST /api/v1/changesets`（冻结校验通过的配置与计划，需 `If-Match`；计划含 warning 时请求体须显式确认）
 - `GET /api/v1/changesets/{id}`
+- `POST /api/v1/changesets/{id}/apply`（执行并进入确认窗口）
+- `POST /api/v1/changesets/{id}/confirm`（仅允许确认 `pending_confirmation`）
+- `POST /api/v1/changesets/{id}/rollback`（主动恢复持久化快照）
+- `GET /api/v1/audit?limit=50`（最新结构化审计事件）
 
 接口以 RouteForge UUID 和 MAC 地址绑定；Linux 接口名仅作运行态展示，因此即使 WAN 名称改变，也不会自动绑定到另一张网卡。
 

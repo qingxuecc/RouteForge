@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	auditlog "routeforge/internal/audit"
 	"routeforge/internal/domain"
+	"routeforge/internal/security"
+	"routeforge/internal/store"
 	"routeforge/internal/transaction"
 )
 
@@ -123,5 +126,81 @@ func TestChangeSetExecutionRejectsUnacknowledgedFrozenWarning(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatalf("events = %#v, expected no participant access", events)
+	}
+}
+
+func TestChangeSetConfirmationIsBoundToApplyingSession(t *testing.T) {
+	repository := executionRepository(t, "session-bound-confirm")
+	createExecutionChangeSet(t, repository, "change-1")
+	now := time.Now().UTC()
+	if err := repository.CreateManagementSession(context.Background(), domain.ManagementSession{
+		ID: "session-a", TokenHash: "token-hash-a", CSRFHash: "csrf-hash-a", Actor: "admin", Source: "local",
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events := []string{}
+	service := NewChangeSetExecutionService(repository, executionFactory{participants: []transaction.Participant{
+		executionParticipant{name: "network", events: &events},
+	}}, time.Minute)
+	applyContext := security.WithPrincipal(context.Background(), security.Principal{Actor: "admin", SessionID: "session-a"})
+	if _, err := service.Apply(applyContext, "change-1"); err != nil {
+		t.Fatal(err)
+	}
+	confirmContext := security.WithPrincipal(context.Background(), security.Principal{Actor: "admin", SessionID: "session-b"})
+	if _, err := service.Confirm(confirmContext, "change-1"); !errors.Is(err, store.ErrSessionMismatch) {
+		t.Fatalf("confirmation error = %v, want ErrSessionMismatch", err)
+	}
+	if _, err := service.Confirm(applyContext, "change-1"); err != nil {
+		t.Fatalf("confirmation from applying session: %v", err)
+	}
+}
+
+func TestChangeSetRollsBackWhenManagementSessionDisappears(t *testing.T) {
+	repository := executionRepository(t, "inactive-session-rollback")
+	createExecutionChangeSet(t, repository, "change-1")
+	events := []string{}
+	service := NewChangeSetExecutionService(repository, executionFactory{participants: []transaction.Participant{
+		executionParticipant{name: "network", events: &events},
+	}}, time.Minute)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{Actor: "admin", SessionID: "missing-session"})
+	if _, err := service.Apply(ctx, "change-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Confirm(ctx, "change-1"); !errors.Is(err, store.ErrSessionMismatch) {
+		t.Fatalf("confirmation for inactive session = %v, want ErrSessionMismatch", err)
+	}
+	if err := service.RollbackExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	item, err := repository.ChangeSet(context.Background(), "change-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.State != domain.ChangeSetRolledBack {
+		t.Fatalf("state = %q, want rolled_back", item.State)
+	}
+}
+
+func TestChangeSetExecutionPersistsAuthenticatedAuditActor(t *testing.T) {
+	repository := executionRepository(t, "audit-actor")
+	createExecutionChangeSet(t, repository, "change-1")
+	recorder := auditlog.NewRecorder(repository, nil)
+	events := []string{}
+	service := NewChangeSetExecutionService(repository, executionFactory{participants: []transaction.Participant{
+		executionParticipant{name: "network", events: &events},
+	}}, time.Minute, recorder)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{
+		Actor: "admin", SessionID: "session-a", Source: "127.0.0.1", RequestID: "request-1",
+	})
+	if _, err := service.Apply(ctx, "change-1"); err != nil {
+		t.Fatal(err)
+	}
+	auditEvents, err := repository.AuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auditEvents) != 1 || auditEvents[0].Actor != "admin" || auditEvents[0].RequestID != "request-1" || auditEvents[0].ChangeSetID != "change-1" {
+		t.Fatalf("audit events = %#v", auditEvents)
 	}
 }

@@ -1,4 +1,4 @@
-import type { ChangeSet, InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, StatusResponse, ValidationResult } from './types'
+import type { ChangeSet, InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, SessionResponse, StatusResponse, ValidationResult } from './types'
 
 export class APIError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -7,7 +7,13 @@ export class APIError extends Error {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, options)
+  const headers = new Headers(options?.headers)
+  const method = options?.method?.toUpperCase() ?? 'GET'
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrfToken = cookie('routeforge_csrf')
+    if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  }
+  const response = await fetch(path, { ...options, credentials: 'same-origin', headers })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { message?: string } | null
     throw new APIError(response.status, body?.message ?? `请求失败 (${response.status})`)
@@ -15,7 +21,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
 }
 
+function cookie(name: string): string {
+  const prefix = `${encodeURIComponent(name)}=`
+  const match = document.cookie.split(';').map((value) => value.trim()).find((value) => value.startsWith(prefix))
+  return match ? decodeURIComponent(match.slice(prefix.length)) : ''
+}
+
 export const api = {
+  createSession: (bootstrapToken: string) => request<SessionResponse>('/api/v1/session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bootstrapToken}` },
+  }),
+  keepAlive: () => request<SessionResponse>('/api/v1/session/keepalive', { method: 'POST' }),
+  deleteSession: () => request<void>('/api/v1/session', { method: 'DELETE' }),
   status: () => request<StatusResponse>('/api/v1/status'),
   interfaces: () => request<InterfacesResponse>('/api/v1/interfaces'),
   manage: (observedID: string, generation: number, payload: ManageRequest) =>

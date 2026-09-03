@@ -24,9 +24,38 @@ type ChangeSet struct {
 	Plan                 json.RawMessage `json:"plan"`
 	Config               json.RawMessage `json:"config"`
 	WarningsAcknowledged bool            `json:"warningsAcknowledged"`
+	Actor                string          `json:"actor"`
+	SessionID            string          `json:"-"`
 	CreatedAt            time.Time       `json:"createdAt"`
 	ConfirmationDeadline *time.Time      `json:"confirmationDeadline,omitempty"`
 	Failure              string          `json:"failure,omitempty"`
+}
+
+type AuditEvent struct {
+	ID               string          `json:"id"`
+	CreatedAt        time.Time       `json:"createdAt"`
+	Actor            string          `json:"actor"`
+	Source           string          `json:"source"`
+	RequestID        string          `json:"requestId"`
+	Action           string          `json:"action"`
+	ObjectType       string          `json:"objectType"`
+	ObjectID         string          `json:"objectId"`
+	ChangeSetID      string          `json:"changeSetId,omitempty"`
+	BeforeGeneration *int64          `json:"beforeGeneration,omitempty"`
+	AfterGeneration  *int64          `json:"afterGeneration,omitempty"`
+	Result           string          `json:"result"`
+	Details          json.RawMessage `json:"details,omitempty"`
+}
+
+type ManagementSession struct {
+	ID         string
+	TokenHash  string
+	CSRFHash   string
+	Actor      string
+	Source     string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
 }
 
 func (s ChangeSetState) Terminal() bool {

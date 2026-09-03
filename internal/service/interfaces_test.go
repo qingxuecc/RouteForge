@@ -31,9 +31,16 @@ func (d fakeDiscoverer) Interfaces(context.Context) ([]domain.ObservedInterface,
 	return d.interfaces, nil
 }
 
+type recordingAudit struct{ events []domain.AuditEvent }
+
+func (r *recordingAudit) Record(_ context.Context, event domain.AuditEvent) {
+	r.events = append(r.events, event)
+}
+
 func TestManageBindsInterfaceToObservedMAC(t *testing.T) {
 	repository := &fakeRepository{snapshot: domain.ConfigSnapshot{Generation: 4}}
-	service := NewInterfaceService(repository, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:wan0", IfName: "wan0", MAC: "02:00:00:00:00:01", MTU: 1500}}})
+	audit := &recordingAudit{}
+	service := NewInterfaceService(repository, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:wan0", IfName: "wan0", MAC: "02:00:00:00:00:01", MTU: 1500}}}, audit)
 	generation, item, err := service.Manage(context.Background(), 4, "ifname:wan0", domain.InterfaceConfigRequest{DisplayName: "Uplink", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}, DefaultRoute: true, MTU: 1500})
 	if err != nil {
 		t.Fatalf("Manage() error = %v", err)
@@ -46,6 +53,9 @@ func TestManageBindsInterfaceToObservedMAC(t *testing.T) {
 	}
 	if repository.created.ID == "" {
 		t.Fatal("expected RouteForge UUID")
+	}
+	if len(audit.events) != 1 || audit.events[0].Action != "interface.manage" || audit.events[0].BeforeGeneration == nil || *audit.events[0].BeforeGeneration != 4 || audit.events[0].AfterGeneration == nil || *audit.events[0].AfterGeneration != 5 {
+		t.Fatalf("audit events = %#v", audit.events)
 	}
 }
 

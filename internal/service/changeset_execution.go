@@ -7,17 +7,19 @@ import (
 	"time"
 
 	"routeforge/internal/domain"
+	"routeforge/internal/security"
 	"routeforge/internal/transaction"
 )
 
 type ChangeSetExecutionRepository interface {
 	ChangeSet(context.Context, string) (domain.ChangeSet, error)
-	ClaimChangeSetForApply(context.Context, string) (domain.ChangeSet, error)
+	ClaimChangeSetForApply(context.Context, string, string, string) (domain.ChangeSet, error)
 	TransitionChangeSet(context.Context, string, domain.ChangeSetState, domain.ChangeSetState, *time.Time, string) (domain.ChangeSet, error)
 	SaveChangeSetSnapshots(context.Context, string, []domain.ChangeSetSnapshot) error
 	ChangeSetSnapshots(context.Context, string) ([]domain.ChangeSetSnapshot, error)
 	PendingConfirmationChangeSets(context.Context) ([]domain.ChangeSet, error)
-	ConfirmChangeSet(context.Context, string, time.Time) (domain.ChangeSet, error)
+	ConfirmChangeSet(context.Context, string, time.Time, string) (domain.ChangeSet, error)
+	ManagementSessionActive(context.Context, string, time.Time) (bool, error)
 }
 
 type ParticipantFactory interface {
@@ -29,25 +31,34 @@ type ChangeSetExecutionService struct {
 	participants        ParticipantFactory
 	confirmationTimeout time.Duration
 	now                 func() time.Time
+	audit               AuditRecorder
 }
 
 const executionRecoveryTimeout = 30 * time.Second
 
-func NewChangeSetExecutionService(repository ChangeSetExecutionRepository, participants ParticipantFactory, confirmationTimeout time.Duration) *ChangeSetExecutionService {
+func NewChangeSetExecutionService(repository ChangeSetExecutionRepository, participants ParticipantFactory, confirmationTimeout time.Duration, audit ...AuditRecorder) *ChangeSetExecutionService {
 	if confirmationTimeout <= 0 {
 		confirmationTimeout = time.Minute
 	}
-	return &ChangeSetExecutionService{repository: repository, participants: participants, confirmationTimeout: confirmationTimeout, now: time.Now}
+	service := &ChangeSetExecutionService{repository: repository, participants: participants, confirmationTimeout: confirmationTimeout, now: time.Now}
+	if len(audit) > 0 {
+		service.audit = audit[0]
+	}
+	return service
 }
 
 // Apply claims a validated ChangeSet, persists all backend snapshots, and only
 // then permits host mutation. Participant failures are rolled back by the
 // transaction package before the durable state is finalized.
-func (s *ChangeSetExecutionService) Apply(ctx context.Context, id string) (domain.ChangeSet, error) {
-	item, err := s.repository.ClaimChangeSetForApply(ctx, id)
+func (s *ChangeSetExecutionService) Apply(ctx context.Context, id string) (item domain.ChangeSet, resultErr error) {
+	item.ID = id
+	defer func() { recordChangeSetAudit(s.audit, ctx, "changeset.apply", item, resultErr) }()
+	principal := security.PrincipalFromContext(ctx)
+	claimed, err := s.repository.ClaimChangeSetForApply(ctx, id, principal.Actor, principal.SessionID)
 	if err != nil {
-		return domain.ChangeSet{}, err
+		return item, err
 	}
+	item = claimed
 	config, err := frozenConfig(item)
 	if err != nil {
 		return s.failBeforeMutation(ctx, item, err)
@@ -100,6 +111,8 @@ func detachedExecutionContext(ctx context.Context) (context.Context, context.Can
 }
 
 func (s *ChangeSetExecutionService) failBeforeMutation(ctx context.Context, item domain.ChangeSet, cause error) (domain.ChangeSet, error) {
-	failed, err := s.repository.TransitionChangeSet(ctx, item.ID, domain.ChangeSetApplying, domain.ChangeSetFailed, nil, cause.Error())
+	recoveryContext, cancel := detachedExecutionContext(ctx)
+	defer cancel()
+	failed, err := s.repository.TransitionChangeSet(recoveryContext, item.ID, domain.ChangeSetApplying, domain.ChangeSetFailed, nil, cause.Error())
 	return failed, errors.Join(cause, err)
 }

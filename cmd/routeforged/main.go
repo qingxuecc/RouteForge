@@ -2,59 +2,126 @@ package main
 
 import (
 	"context"
-	"flag"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"routeforge/internal/api"
+	"routeforge/internal/audit"
+	"routeforge/internal/backend/command"
+	linuxbackend "routeforge/internal/backend/linux"
+	"routeforge/internal/daemon"
 	"routeforge/internal/discovery"
+	"routeforge/internal/security"
 	"routeforge/internal/service"
 	"routeforge/internal/store"
 	"routeforge/internal/webui"
 )
 
 func main() {
-	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
-	databasePath := flag.String("database", "routeforge.db", "SQLite database path")
-	flag.Parse()
-
+	configuration := parseFlags()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	db, err := store.OpenSQLite(*databasePath)
-	if err != nil {
-		logger.Error("open database", "error", err)
+	runtimeContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(runtimeContext, configuration, logger); err != nil {
+		logger.Error("RouteForge stopped", "error", err)
 		os.Exit(1)
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		logger.Error("access database connection", "error", err)
-		os.Exit(1)
-	}
-	defer sqlDB.Close()
+}
 
-	repository := store.NewSQLiteRepository(db)
-	if err := repository.Migrate(context.Background()); err != nil {
-		logger.Error("migrate database", "error", err)
-		os.Exit(1)
+func run(ctx context.Context, configuration config, logger *slog.Logger) error {
+	bootstrapToken, err := readAdminToken(configuration.adminTokenFile)
+	if err != nil {
+		return err
+	}
+	if !configuration.secureCookies && !isLocalListenAddress(configuration.listenAddress) {
+		return fmt.Errorf("refusing an insecure management session on non-loopback listen address %q; use HTTPS and -secure-cookies", configuration.listenAddress)
+	}
+	database, err := store.OpenSQLite(configuration.databasePath)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	sqlDatabase, err := database.DB()
+	if err != nil {
+		return fmt.Errorf("access database connection: %w", err)
+	}
+	defer sqlDatabase.Close()
+
+	repository := store.NewSQLiteRepository(database)
+	if err := repository.Migrate(ctx); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	discoverer := discovery.NewSystemDiscoverer()
+	auditRecorder := audit.NewRecorder(repository, logger)
+	interfaces := service.NewInterfaceService(repository, discoverer, auditRecorder)
+	network := service.NewNetworkService(repository, auditRecorder)
+	sessions, err := security.NewSessionManager(repository, bootstrapToken, configuration.sessionTTL)
+	if err != nil {
+		return fmt.Errorf("configure management sessions: %w", err)
+	}
+	changesets := service.NewChangeSetService(repository, auditRecorder)
+	participantFactory := linuxbackend.NewParticipantFactory(command.ExecRunner{}, discoverer, linuxbackend.Paths{
+		NetworkManagerConnections: configuration.networkManagerConnections,
+		SysctlDropIn:              configuration.sysctlDropIn,
+		DNSMasqInclude:            configuration.dnsmasqInclude,
+		TemporaryDirectory:        configuration.temporaryDirectory,
+	})
+	execution := service.NewChangeSetExecutionService(repository, participantFactory, configuration.confirmationTimeout, auditRecorder)
+	recoveryScheduler := daemon.NewRecoveryScheduler(execution, configuration.rollbackCheckInterval, logger)
+	if err := recoveryScheduler.Start(ctx); err != nil {
+		return fmt.Errorf("start ChangeSet recovery: %w", err)
 	}
 
-	interfaces := service.NewInterfaceService(repository, discovery.NewSystemDiscoverer())
-	network := service.NewNetworkService(repository)
-	changesets := service.NewChangeSetService(repository)
-	serverOptions := []api.Option{}
+	serverOptions, err := webOptions(configuration.listenAddress, logger)
+	if err != nil {
+		return err
+	}
+	serverOptions = append(serverOptions, api.WithSecurity(sessions, auditRecorder, configuration.secureCookies))
+	server := api.NewServer(interfaces, network, changesets, execution, logger, serverOptions...)
+	httpServer := &http.Server{
+		Addr:              configuration.listenAddress,
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	return serve(ctx, httpServer, logger)
+}
+
+func webOptions(listenAddress string, logger *slog.Logger) ([]api.Option, error) {
 	assets, embedded, err := webui.Assets()
 	if err != nil {
-		logger.Error("load embedded web UI", "error", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("load embedded web UI: %w", err)
 	}
-	if embedded {
-		serverOptions = append(serverOptions, api.WithWebUI(assets))
-		logger.Info("embedded web UI enabled", "url", "http://"+*addr)
+	if !embedded {
+		return nil, nil
 	}
-	server := api.NewServer(interfaces, network, changesets, logger, serverOptions...)
-	logger.Info("RouteForge API started", "address", *addr)
-	if err := http.ListenAndServe(*addr, server.Handler()); err != nil {
-		logger.Error("serve API", "error", err)
-		os.Exit(1)
+	logger.Info("embedded web UI enabled", "url", "http://"+listenAddress)
+	return []api.Option{api.WithWebUI(assets)}, nil
+}
+
+func serve(ctx context.Context, server *http.Server, logger *slog.Logger) error {
+	serverErrors := make(chan error, 1)
+	go func() { serverErrors <- server.ListenAndServe() }()
+	logger.Info("RouteForge API started", "address", server.Addr)
+	select {
+	case err := <-serverErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve API: %w", err)
+	case <-ctx.Done():
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownContext); err != nil {
+			return fmt.Errorf("shut down API: %w", err)
+		}
+		if err := <-serverErrors; !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve API: %w", err)
+		}
+		return nil
 	}
 }

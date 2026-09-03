@@ -22,10 +22,15 @@ type InterfaceRepository interface {
 type InterfaceService struct {
 	repository InterfaceRepository
 	discoverer discovery.Discoverer
+	audit      AuditRecorder
 }
 
-func NewInterfaceService(repository InterfaceRepository, discoverer discovery.Discoverer) *InterfaceService {
-	return &InterfaceService{repository: repository, discoverer: discoverer}
+func NewInterfaceService(repository InterfaceRepository, discoverer discovery.Discoverer, audit ...AuditRecorder) *InterfaceService {
+	service := &InterfaceService{repository: repository, discoverer: discoverer}
+	if len(audit) > 0 {
+		service.audit = audit[0]
+	}
+	return service
 }
 
 func (s *InterfaceService) List(ctx context.Context) (domain.ConfigSnapshot, []domain.InterfaceView, error) {
@@ -61,9 +66,16 @@ func (s *InterfaceService) List(ctx context.Context) (domain.ConfigSnapshot, []d
 	return snapshot, views, nil
 }
 
-func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64, observedID string, request domain.InterfaceConfigRequest) (int64, domain.ManagedInterface, error) {
+func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64, observedID string, request domain.InterfaceConfigRequest) (generation int64, item domain.ManagedInterface, resultErr error) {
+	objectID := observedID
+	defer func() {
+		if item.ID != "" {
+			objectID = item.ID
+		}
+		recordConfigAudit(s.audit, ctx, "interface.manage", "interface", objectID, expectedGeneration, generation, resultErr)
+	}()
 	if err := validateRequest(request); err != nil {
-		return 0, domain.ManagedInterface{}, err
+		return 0, item, err
 	}
 	_, views, err := s.List(ctx)
 	if err != nil {
@@ -80,14 +92,17 @@ func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64,
 			return 0, domain.ManagedInterface{}, fmt.Errorf("the selected interface is already managed")
 		}
 		now := time.Now().UTC()
-		item := domain.ManagedInterface{ID: uuid.NewString(), DisplayName: request.DisplayName, PermanentMAC: view.MAC, Purpose: request.Purpose, IPv4: request.IPv4, DefaultRoute: request.DefaultRoute, MTU: request.MTU, CreatedAt: now, UpdatedAt: now}
-		generation, err := s.repository.Create(ctx, expectedGeneration, item)
-		return generation, item, err
+		item = domain.ManagedInterface{ID: uuid.NewString(), DisplayName: request.DisplayName, PermanentMAC: view.MAC, Purpose: request.Purpose, IPv4: request.IPv4, DefaultRoute: request.DefaultRoute, MTU: request.MTU, CreatedAt: now, UpdatedAt: now}
+		generation, resultErr = s.repository.Create(ctx, expectedGeneration, item)
+		return generation, item, resultErr
 	}
 	return 0, domain.ManagedInterface{}, store.ErrNotFound
 }
 
-func (s *InterfaceService) Unmanage(ctx context.Context, expectedGeneration int64, id string) (int64, error) {
+func (s *InterfaceService) Unmanage(ctx context.Context, expectedGeneration int64, id string) (generation int64, resultErr error) {
+	defer func() {
+		recordConfigAudit(s.audit, ctx, "interface.unmanage", "interface", id, expectedGeneration, generation, resultErr)
+	}()
 	return s.repository.Delete(ctx, expectedGeneration, id)
 }
 

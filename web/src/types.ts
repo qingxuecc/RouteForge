@@ -44,6 +44,12 @@ export interface StatusResponse {
   activeChangeSet?: ChangeSet | null
 }
 
+export interface SessionResponse {
+  actor: string
+  csrfToken?: string
+  expiresAt: string
+}
+
 export interface ManageRequest {
   displayName: string
   purpose: InterfacePurpose

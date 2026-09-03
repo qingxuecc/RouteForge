@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
+	"routeforge/internal/domain"
 	"routeforge/internal/service"
 )
 
@@ -41,6 +43,27 @@ func (s *Server) getChangeSet(c *gin.Context) {
 	item, err := s.changesets.Get(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		s.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (s *Server) applyChangeSet(c *gin.Context) {
+	s.executeChangeSet(c, s.execution.Apply)
+}
+
+func (s *Server) confirmChangeSet(c *gin.Context) {
+	s.executeChangeSet(c, s.execution.Confirm)
+}
+
+func (s *Server) rollbackChangeSet(c *gin.Context) {
+	s.executeChangeSet(c, s.execution.Rollback)
+}
+
+func (s *Server) executeChangeSet(c *gin.Context, action func(context.Context, string) (domain.ChangeSet, error)) {
+	item, err := action(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		s.writeChangeSetExecutionError(c, item, err)
 		return
 	}
 	c.JSON(http.StatusOK, item)

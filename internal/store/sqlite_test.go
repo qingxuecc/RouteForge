@@ -99,12 +99,15 @@ func TestChangeSetLifecycleAndSnapshots(t *testing.T) {
 	if !storedItem.WarningsAcknowledged {
 		t.Fatal("warning acknowledgement was not preserved")
 	}
-	claimed, err := repository.ClaimChangeSetForApply(ctx, item.ID)
+	claimed, err := repository.ClaimChangeSetForApply(ctx, item.ID, "admin", "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if claimed.State != domain.ChangeSetApplying {
 		t.Fatalf("state = %q, want applying", claimed.State)
+	}
+	if claimed.Actor != "admin" || claimed.SessionID != "session-1" {
+		t.Fatalf("claim actor/session = %q/%q", claimed.Actor, claimed.SessionID)
 	}
 	snapshots := []domain.ChangeSetSnapshot{
 		{Participant: "networkmanager", Content: json.RawMessage(`{"profiles":[]}`)},
@@ -154,10 +157,10 @@ func TestClaimChangeSetRejectsAnotherActiveChangeSet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := repository.ClaimChangeSetForApply(ctx, "change-1"); err != nil {
+	if _, err := repository.ClaimChangeSetForApply(ctx, "change-1", "admin", "session-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repository.ClaimChangeSetForApply(ctx, "change-2"); !errors.Is(err, ErrActiveChangeSet) {
+	if _, err := repository.ClaimChangeSetForApply(ctx, "change-2", "admin", "session-1"); !errors.Is(err, ErrActiveChangeSet) {
 		t.Fatalf("error = %v, want ErrActiveChangeSet", err)
 	}
 }

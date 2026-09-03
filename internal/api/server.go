@@ -10,6 +10,7 @@ import (
 
 	"routeforge/internal/domain"
 	"routeforge/internal/planner"
+	"routeforge/internal/security"
 )
 
 type interfaceApplication interface {
@@ -30,12 +31,35 @@ type changeSetApplication interface {
 	Active(context.Context) (*domain.ChangeSet, error)
 }
 
+type changeSetExecutionApplication interface {
+	Apply(context.Context, string) (domain.ChangeSet, error)
+	Confirm(context.Context, string) (domain.ChangeSet, error)
+	Rollback(context.Context, string) (domain.ChangeSet, error)
+}
+
+type sessionApplication interface {
+	Create(context.Context, string, string) (domain.ManagementSession, security.SessionCredentials, error)
+	Authenticate(context.Context, string) (domain.ManagementSession, error)
+	ValidateCSRF(domain.ManagementSession, string) error
+	KeepAlive(context.Context, string) (domain.ManagementSession, error)
+	Revoke(context.Context, string) error
+}
+
+type auditApplication interface {
+	Record(context.Context, domain.AuditEvent)
+	List(context.Context, int) ([]domain.AuditEvent, error)
+}
+
 type Server struct {
-	interfaces interfaceApplication
-	network    networkApplication
-	changesets changeSetApplication
-	logger     *slog.Logger
-	web        http.Handler
+	interfaces    interfaceApplication
+	network       networkApplication
+	changesets    changeSetApplication
+	execution     changeSetExecutionApplication
+	sessions      sessionApplication
+	audit         auditApplication
+	secureCookies bool
+	logger        *slog.Logger
+	web           http.Handler
 }
 
 type Option func(*Server)
@@ -44,8 +68,16 @@ func WithWebUI(assets fs.FS) Option {
 	return func(server *Server) { server.web = newSPAHandler(assets) }
 }
 
-func NewServer(interfaces interfaceApplication, network networkApplication, changesets changeSetApplication, logger *slog.Logger, options ...Option) *Server {
-	server := &Server{interfaces: interfaces, network: network, changesets: changesets, logger: logger}
+func WithSecurity(sessions sessionApplication, audit auditApplication, secureCookies bool) Option {
+	return func(server *Server) {
+		server.sessions = sessions
+		server.audit = audit
+		server.secureCookies = secureCookies
+	}
+}
+
+func NewServer(interfaces interfaceApplication, network networkApplication, changesets changeSetApplication, execution changeSetExecutionApplication, logger *slog.Logger, options ...Option) *Server {
+	server := &Server{interfaces: interfaces, network: network, changesets: changesets, execution: execution, logger: logger}
 	for _, option := range options {
 		option(server)
 	}
@@ -56,19 +88,34 @@ func (s *Server) Handler() http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
-	router.Use(s.recovery(), s.securityHeaders(), s.requestLog())
+	router.Use(s.recovery(), s.requestID(), s.securityHeaders(), s.requestLog())
 
 	api := router.Group("/api/v1")
-	api.GET("/status", s.status)
-	api.GET("/config", s.config)
-	api.GET("/interfaces", s.listInterfaces)
-	api.POST("/interfaces/:id/manage", s.manageInterface)
-	api.POST("/interfaces/:id/unmanage", s.unmanageInterface)
-	api.GET("/network/settings", s.getNetworkSettings)
-	api.PUT("/network/settings", s.saveNetworkSettings)
-	api.POST("/changesets/validate", s.validateChangeSet)
-	api.POST("/changesets", s.createChangeSet)
-	api.GET("/changesets/:id", s.getChangeSet)
+	if s.sessions != nil {
+		api.POST("/session", s.createSession)
+	}
+	protected := api.Group("")
+	if s.sessions != nil {
+		protected.Use(s.authenticate())
+	}
+	protected.GET("/status", s.status)
+	protected.GET("/config", s.config)
+	protected.GET("/interfaces", s.listInterfaces)
+	protected.POST("/interfaces/:id/manage", s.manageInterface)
+	protected.POST("/interfaces/:id/unmanage", s.unmanageInterface)
+	protected.GET("/network/settings", s.getNetworkSettings)
+	protected.PUT("/network/settings", s.saveNetworkSettings)
+	protected.POST("/changesets/validate", s.validateChangeSet)
+	protected.POST("/changesets", s.createChangeSet)
+	protected.GET("/changesets/:id", s.getChangeSet)
+	protected.POST("/changesets/:id/apply", s.applyChangeSet)
+	protected.POST("/changesets/:id/confirm", s.confirmChangeSet)
+	protected.POST("/changesets/:id/rollback", s.rollbackChangeSet)
+	if s.sessions != nil {
+		protected.POST("/session/keepalive", s.keepAliveSession)
+		protected.DELETE("/session", s.deleteSession)
+		protected.GET("/audit", s.listAuditEvents)
+	}
 
 	router.NoRoute(s.notFound)
 	router.NoMethod(func(c *gin.Context) {

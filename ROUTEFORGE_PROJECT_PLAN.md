@@ -307,28 +307,28 @@ routeforge/
 
 ## 13. 里程碑
 
-> 执行进度更新：2026-09-03。当前主线位于 **M3：安全应用机制**。M3.5 已通过隔离 Debian network namespace 故障注入，当前进入 M3.6 的守护进程接线、执行 API 与重启恢复调度；这些端点完成前，现有 API 仍不会修改主机网络。
+> 执行进度更新：2026-09-03。**M3：安全应用机制已完成**。当前主线进入 M4：Docker 感知防火墙。
 
 | 里程碑 | 当前状态 | 已交付 | 尚未达到的退出条件 |
 |---|---|---|---|
 | M0：设计与实验环境 | 部分完成 | 项目规划、详细设计、SQLite 领域模型与基础测试工具链 | 威胁模型、OpenAPI 草案、可复现 Debian 13 网络实验环境 |
 | M1：只读发现与状态面 | 基础切片完成 | 系统接口发现、MAC 身份绑定、状态/API、Interfaces/Dashboard 页面 | NetworkManager profile/路由/nftables/dnsmasq/Docker 完整发现、drift 与诊断包 |
 | M2：单 WAN / LAN 基础路由 | 组件级完成 | 草稿编辑、WAN/LAN/DHCP/forwarding 模型、校验器、计划预览及已纳入安全事务的 Linux 工件 renderer/applier | 在 Debian VM 验证 bridge、NAT、DHCP/DNS 全链路 |
-| M3：安全应用机制 | **进行中（当前）** | 冻结 ChangeSet、warning 确认、快照持久化、状态迁移、单活互斥、通用 Apply/Confirm/Rollback/超时回滚服务、真实 Linux Participant/工厂、端到端健康探测及 namespace 故障注入 | 守护进程/HTTP 闭环、重启恢复调度和审计 |
-| M4：Docker 感知防火墙 | 未开始 | — | Docker 发现、Zone 策略、端口转发和生命周期回归 |
+| M3：安全应用机制 | **已完成** | 冻结 ChangeSet、快照/恢复、单活互斥、真实 Linux Participant、执行 API、健康探测、重启恢复、认证会话、CSRF、结构化审计、诊断脱敏、会话失联回滚及 namespace 故障注入 | — |
+| M4：Docker 感知防火墙 | **未开始（下一阶段）** | — | Docker 发现、Zone 策略、端口转发和生命周期回归 |
 | M5：Beta 与扩展基础 | 未开始 | 单二进制 Web UI 打包已提前完成 | Debian 包、升级/卸载、备份恢复、兼容验证和安全审查 |
 
-### 当前执行批次：M3 安全应用闭环
+### 已完成批次：M3 安全应用闭环
 
 - [x] M3.1：冻结配置与计划，持久化 ChangeSet、warning 确认和单活约束。
 - [x] M3.2：拆分事务的快照、应用、健康检查和逆序恢复；快照在主机变更前持久化。
 - [x] M3.3：实现可注入 `ChangeSetExecutionService`，支持确认、主动回滚及过期回滚入口。
 - [x] M3.4：为 NetworkManager、sysctl、nftables、dnsmasq 实现 `transaction.Participant` 和 `ParticipantFactory`；回滚快照在任何主机变更前完成所有权与内容校验。
 - [x] M3.5：在隔离 Debian network namespace 中将真实参与者注入执行服务；验证 LAN/WAN/forwarding/nftables/dnsmasq/DNS 健康检查、应用/健康/回滚失败、进程重启后的超时恢复、keyfile 权限及外部 nft 表所有权。
-- [ ] **M3.6（当前）**：接入守护进程并暴露 apply、confirm、rollback API；增加启动恢复和周期性超时回滚。
-- [ ] M3.7：增加 `audit_events`、操作者信息、脱敏诊断和管理会话 keepalive。
+- [x] M3.6：接入守护进程并暴露 apply、confirm、rollback API；增加启动恢复、周期性超时回滚、并发申请、客户端断开及错误映射回归。
+- [x] M3.7：增加 `audit_events`、可信请求操作者、诊断脱敏、哈希令牌管理会话、双提交 CSRF、Web keepalive，以及会话绑定确认与失联回滚。
 
-M3.5 验证闸门已通过。进入 M3.6 后仍必须通过 `ChangeSetExecutionService` 调用真实参与者，禁止新增绕过快照、确认窗口和自动回滚的改网入口；当前 Web/API 仍只保存草稿、校验和冻结 ChangeSet。
+M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecutionService` 调用真实参与者，禁止新增绕过快照、认证、审计、确认窗口和自动回滚的路径。下一批从 M4 的 Docker 只读发现开始。
 
 ### M0：设计与实验环境
 

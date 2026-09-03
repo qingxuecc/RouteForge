@@ -6,12 +6,19 @@ import (
 	"fmt"
 
 	"routeforge/internal/domain"
+	"routeforge/internal/security"
 	"routeforge/internal/store"
 	"routeforge/internal/transaction"
 )
 
-func (s *ChangeSetExecutionService) Confirm(ctx context.Context, id string) (domain.ChangeSet, error) {
-	item, err := s.repository.ConfirmChangeSet(ctx, id, s.now().UTC())
+func (s *ChangeSetExecutionService) Confirm(ctx context.Context, id string) (item domain.ChangeSet, resultErr error) {
+	item.ID = id
+	defer func() { recordChangeSetAudit(s.audit, ctx, "changeset.confirm", item, resultErr) }()
+	principal := security.PrincipalFromContext(ctx)
+	confirmed, err := s.repository.ConfirmChangeSet(ctx, id, s.now().UTC(), principal.SessionID)
+	if confirmed.ID != "" {
+		item = confirmed
+	}
 	if !errors.Is(err, store.ErrConfirmationExpired) {
 		return item, err
 	}
@@ -28,38 +35,51 @@ func (s *ChangeSetExecutionService) RollbackExpired(ctx context.Context) error {
 	now := s.now().UTC()
 	var rollbackErrors []error
 	for _, item := range items {
-		if item.ConfirmationDeadline == nil || item.ConfirmationDeadline.After(now) {
+		sessionActive := true
+		if item.SessionID != "" {
+			sessionActive, err = s.repository.ManagementSessionActive(ctx, item.SessionID, now)
+			if err != nil {
+				rollbackErrors = append(rollbackErrors, fmt.Errorf("check management session for changeset %s: %w", item.ID, err))
+				continue
+			}
+		}
+		deadlineActive := item.ConfirmationDeadline != nil && item.ConfirmationDeadline.After(now)
+		if deadlineActive && sessionActive {
 			continue
 		}
-		if _, err := s.Rollback(ctx, item.ID); err != nil {
+		systemContext := security.WithPrincipal(ctx, security.Principal{Actor: "system", Source: "recovery_scheduler"})
+		if _, err := s.Rollback(systemContext, item.ID); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("rollback expired changeset %s: %w", item.ID, err))
 		}
 	}
 	return errors.Join(rollbackErrors...)
 }
 
-func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (domain.ChangeSet, error) {
-	item, err := s.repository.ChangeSet(ctx, id)
+func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (item domain.ChangeSet, resultErr error) {
+	item.ID = id
+	defer func() { recordChangeSetAudit(s.audit, ctx, "changeset.rollback", item, resultErr) }()
+	loaded, err := s.repository.ChangeSet(ctx, id)
 	if err != nil {
-		return domain.ChangeSet{}, err
+		return item, err
 	}
+	item = loaded
 	if item.State != domain.ChangeSetPendingConfirmation {
-		return domain.ChangeSet{}, fmt.Errorf("changeset %s is not pending confirmation", id)
+		return item, fmt.Errorf("%w: changeset %s is not pending confirmation", store.ErrChangeSetStateConflict, id)
 	}
 	config, err := frozenConfig(item)
 	if err != nil {
-		return domain.ChangeSet{}, err
+		return item, err
 	}
 	if s.participants == nil {
-		return domain.ChangeSet{}, fmt.Errorf("no transaction participant factory is configured")
+		return item, fmt.Errorf("no transaction participant factory is configured")
 	}
 	participants, err := s.participants.Build(ctx, config)
 	if err != nil {
-		return domain.ChangeSet{}, fmt.Errorf("build transaction participants: %w", err)
+		return item, fmt.Errorf("build transaction participants: %w", err)
 	}
 	durable, err := s.repository.ChangeSetSnapshots(ctx, id)
 	if err != nil {
-		return domain.ChangeSet{}, err
+		return item, err
 	}
 	snapshots := make([]transaction.Snapshot, len(durable))
 	for index, snapshot := range durable {
@@ -67,7 +87,7 @@ func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (do
 	}
 	rollingBack, err := s.repository.TransitionChangeSet(ctx, id, domain.ChangeSetPendingConfirmation, domain.ChangeSetRollingBack, nil, "")
 	if err != nil {
-		return domain.ChangeSet{}, err
+		return item, err
 	}
 	if err := transaction.Restore(ctx, participants, snapshots); err != nil {
 		recoveryContext, cancel := detachedExecutionContext(ctx)

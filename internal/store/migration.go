@@ -33,6 +33,19 @@ func (r *SQLiteRepository) Migrate(ctx context.Context) error {
 			PRIMARY KEY(changeset_id, position), UNIQUE(changeset_id, participant),
 			FOREIGN KEY(changeset_id) REFERENCES changesets(id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS management_sessions (
+			id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, csrf_hash TEXT NOT NULL,
+			actor TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL,
+			last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS management_sessions_expires ON management_sessions(expires_at);`,
+		`CREATE TABLE IF NOT EXISTS audit_events (
+			id TEXT PRIMARY KEY, created_at TEXT NOT NULL, actor TEXT NOT NULL, source TEXT NOT NULL,
+			request_id TEXT NOT NULL, action TEXT NOT NULL, object_type TEXT NOT NULL, object_id TEXT NOT NULL,
+			changeset_id TEXT NOT NULL DEFAULT '', before_generation INTEGER, after_generation INTEGER,
+			result TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}'
+		);`,
+		`CREATE INDEX IF NOT EXISTS audit_events_created ON audit_events(created_at DESC, id DESC);`,
 	}
 	defaultSettings, err := json.Marshal(domain.DefaultNetworkSettings())
 	if err != nil {
@@ -46,6 +59,16 @@ func (r *SQLiteRepository) Migrate(ctx context.Context) error {
 		}
 		if !tx.Migrator().HasColumn(&changeSetRecord{}, "WarningsAcknowledged") {
 			if err := tx.Exec(`ALTER TABLE changesets ADD COLUMN warnings_acknowledged INTEGER NOT NULL DEFAULT 0`).Error; err != nil {
+				return err
+			}
+		}
+		if !tx.Migrator().HasColumn(&changeSetRecord{}, "Actor") {
+			if err := tx.Exec(`ALTER TABLE changesets ADD COLUMN actor TEXT NOT NULL DEFAULT 'system'`).Error; err != nil {
+				return err
+			}
+		}
+		if !tx.Migrator().HasColumn(&changeSetRecord{}, "SessionID") {
+			if err := tx.Exec(`ALTER TABLE changesets ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`).Error; err != nil {
 				return err
 			}
 		}

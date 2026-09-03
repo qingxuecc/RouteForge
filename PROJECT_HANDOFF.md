@@ -1,10 +1,10 @@
 # RouteForge 项目交接文档
 
 > 交接时间：2026-09-03
-> 基线提交：`2ad3d0d docs: add Linux development handoff`（工作区包含后续 M3 开发）
+> 基线提交：`51ed0b0 feat: complete M3.5 and reorganize project structure`（工作区包含尚未提交的 M3.6–M3.7 开发）
 > GitHub：`git@github.com:qingxuecc/RouteForge.git`
 > 当前分支：`master`
-> 当前执行位置：`M3.6`，接入守护进程、执行 API 与重启恢复调度；M3.1–M3.5 已完成
+> 当前执行位置：M3.1–M3.7 已完成；下一阶段为 `M4.1` Docker 只读发现
 
 ## 1. 项目目标
 
@@ -21,15 +21,15 @@ RouteForge 是标准 Linux 网络组件的路由器控制平面。目标是在�
 |---|---|---|
 | M1：接口发现与草稿管理 | 已实现 | Go API 使用系统接口发现；Vue 页面可纳管/解除纳管接口；以 MAC 绑定，避免 ifname 变动误绑 WAN |
 | M2：配置模型与计划 | 已实现 | LAN bridge、DHCP、IPv4 forwarding、静态/DHCP WAN 草稿，校验与计划预览；阻止 WAN/LAN 重叠和 DHCP 池包含路由器地址 |
-| M2：Linux 工件适配 | 已实现但未接入 HTTP | 已有 NetworkManager、nftables、dnsmasq、sysctl 渲染器与 applier |
+| M2：Linux 工件适配 | 已实现并接入安全事务 | NetworkManager、nftables、dnsmasq、sysctl renderer/applier 只通过 ChangeSet 执行服务调用 |
 | M3：ChangeSet 基础 | 已实现 | 配置/计划冻结、快照持久化、原子状态迁移、单活互斥、应用期间草稿锁定、通用执行服务和超时回滚入口已实现 |
 | M3：Linux 事务参与者 | 已实现并通过隔离集成测试 | 四类参与者均实现快照、应用、端到端本机健康检查和恢复；工厂按 NetworkManager → sysctl → nftables → dnsmasq 组装，事务失败时逆序恢复 |
-| M3：安全应用闭环 | 未完成 | namespace 故障注入已通过；仍缺守护进程接线、HTTP 执行端点、启动/周期性超时调度和审计 |
+| M3：安全应用闭环 | 已完成 | 守护进程接线真实参与者，提供 apply/confirm/rollback API、重启恢复、哈希令牌管理会话、CSRF、Web keepalive、可信 actor、结构化脱敏审计及会话失联回滚 |
 | 单二进制打包 | 已实现 | `scripts/build.sh` 构建 Vue 并通过 Go embed 生成同时提供 SPA 与 API 的二进制及 tar.gz/checksum |
 | 后端框架优化 | 已实现 | HTTP 路由和中间件已迁移至 Gin；SQLite repository 已迁移至 GORM，并保留纯 Go/无 CGO 发布构建 |
-| 认证/RBAC、Docker 发现、Debian 包 | 未开始 | 保留在后续 M3/M4/M5 |
+| 多角色 RBAC、Docker 发现、Debian 包 | 未开始 | 保留在后续 M4/M5；MVP 固定 `admin` actor 已完成 |
 
-当前 API **不会**调用 Linux backend applier，因此不会修改 NetworkManager、nftables、dnsmasq、sysctl 或 Docker。所有 UI 写操作仅保存 SQLite 草稿或创建冻结的 ChangeSet。
+草稿 API 不会修改主机；认证会话显式调用 ChangeSet `apply` API 才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl。服务默认只允许 loopback 上的非 Secure cookie；非回环监听必须由 HTTPS 反向代理保护并启用 `-secure-cookies`。
 
 ## 3. 目录与关键入口
 
@@ -43,6 +43,7 @@ internal/backend/           NetworkManager、nftables、dnsmasq、sysctl 适配
   filetxn/                  原子文件快照、安装与恢复辅助
   linux/                    真实参与者工厂及基于 MAC 的运行态接口解析
 internal/transaction/       通用快照/应用/健康/恢复协调器
+internal/daemon/            启动恢复与周期性确认超时调度
 internal/store/             GORM models、SQLite migration 与 repository
 internal/webui/             发布构建使用的 build-tag Go embed 入口
 scripts/                    单二进制发布构建脚本
@@ -53,7 +54,8 @@ web/                         Vue 3 + TypeScript（Vite）管理界面
 
 - `internal/transaction/transaction.go`：事务抽象；失败时按反序恢复。
 - `internal/service/changeset.go`：冻结经验证的配置与计划。
-- `internal/service/changeset_execution.go`、`changeset_recovery.go`、`changeset_frozen.go`：分别负责安全应用、确认/回滚和冻结数据校验；尚未注入守护进程。
+- `internal/service/changeset_execution.go`、`changeset_recovery.go`、`changeset_frozen.go`：分别负责安全应用、确认/回滚和冻结数据校验，已由守护进程注入真实 Linux 参与者。
+- `internal/daemon/recovery_scheduler.go`：API 启动前同步恢复已过期 ChangeSet，并在后台周期检查持久化 deadline。
 - `internal/backend/*/participant.go`：参与者生命周期编排；复杂的快照、健康检查和协议校验按职责放在同包的 `snapshot.go`、`health.go` 等文件。
 - `internal/backend/linux/factory.go`：按 MAC 解析当前 ifname，渲染工件并以安全顺序创建事务参与者。
 - `internal/backend/filetxn/file.go`：同目录临时文件、`fsync`、原子重命名和文件模式恢复。
@@ -82,32 +84,36 @@ npm ci
 npm run build
 ```
 
-运行开发服务：
+运行开发服务（执行 API 已接入真实 Linux 后端，普通开发应只使用隔离 VM/namespace；不要在远程生产网络直接调用 `apply`）：
 
 ```bash
 # 终端 1
-go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db
+umask 077
+openssl rand -base64 32 > routeforge-admin.token
+go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
 
 # 终端 2
 cd web
 npm run dev
 ```
 
-前端开发服务器会把 `/api` 转发至 `127.0.0.1:8080`。普通 `go run` 不带 Web UI；执行 `scripts/build.sh` 生成的发布二进制会从同一监听地址提供内嵌 SPA。当前仍无认证，只应在 localhost 或隔离测试 LAN 上运行。
+前端开发服务器会把 `/api` 转发至 `127.0.0.1:8080`。普通 `go run` 不带 Web UI；执行 `scripts/build.sh` 生成的发布二进制会从同一监听地址提供内嵌 SPA。Web 登录页使用管理员启动令牌换取短期 HttpOnly 会话，并自动发送 keepalive。
 
 单二进制构建和运行：
 
 ```bash
 ./scripts/build.sh
-./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db
+./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
 ```
 
-Linux 上未来运行真实事务参与者时需要：`NetworkManager`/`nmcli`、`nft`、`dnsmasq`、`systemctl`、`sysctl`，并且 RouteForge 进程必须具备相应管理权限。Docker、firewalld、ufw 的冲突检查尚未实现。
+Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、`dnsmasq`、`systemctl`、`sysctl`，并且 RouteForge 进程必须具备相应管理权限。Docker、firewalld、ufw 的冲突检查尚未实现。
 
 ## 5. 现有 API
 
 | 方法 | 路径 | 当前行为 |
 |---|---|---|
+| POST | `/api/v1/session` | 使用管理员启动令牌建立短期管理会话 |
+| POST/DELETE | `/api/v1/session/keepalive`、`/api/v1/session` | 保活或注销当前会话；浏览器写请求要求 CSRF token |
 | GET | `/api/v1/status` | 发现状态、配置 generation、活动 ChangeSet 摘要 |
 | GET | `/api/v1/config` | 返回当前完整草稿快照与 generation |
 | GET | `/api/v1/interfaces` | 操作系统发现的接口与纳管绑定状态 |
@@ -117,8 +123,12 @@ Linux 上未来运行真实事务参与者时需要：`NetworkManager`/`nmcli`�
 | POST | `/api/v1/changesets/validate` | 返回校验诊断和计划预览，不执行 |
 | POST | `/api/v1/changesets` | 冻结有效草稿和计划，需 `If-Match`，不执行；warning 需 `{"acknowledgeWarnings":true}` |
 | GET | `/api/v1/changesets/{id}` | 查询冻结 ChangeSet |
+| POST | `/api/v1/changesets/{id}/apply` | 调用真实参与者执行冻结计划并进入确认窗口 |
+| POST | `/api/v1/changesets/{id}/confirm` | 仅确认仍处于 `pending_confirmation` 且未过期的变更 |
+| POST | `/api/v1/changesets/{id}/rollback` | 主动按反序恢复持久化快照 |
+| GET | `/api/v1/audit?limit=50` | 查询最新结构化、已脱敏审计事件 |
 
-`If-Match` 的值为 API 返回的 `generation` 或 `ETag`。发生 `409 generation_conflict` 时，客户端必须刷新配置后重试。
+除创建会话外，所有 API 都要求有效管理会话。`If-Match` 的值为 API 返回的 `generation` 或 `ETag`。发生 `409 generation_conflict` 时，客户端必须刷新配置后重试。
 
 ## 6. 接手时最重要的安全约束
 
@@ -129,14 +139,14 @@ Linux 上未来运行真实事务参与者时需要：`NetworkManager`/`nmcli`�
 5. 对当前 WAN、LAN bridge、API 监听地址的变更必须在快照完成后应用，并且支持远程确认超时回滚。
 6. 不要把 SSH 私钥、GitHub token、PPPoE 凭据、会话 token 写入仓库、SQLite 审计或日志。
 
-## 7. 推荐的下一步：完成 M3
+## 7. 推荐的下一步：进入 M4
 
-当前从 **M3.6** 开始，按以下顺序继续，保持每一步可测试：
+M3.7 已完成。下一批按以下顺序继续，保持每一步可测试：
 
-1. **M3.6（当前）**：把真实 `ParticipantFactory` 注入守护进程，暴露 apply、confirm、rollback HTTP 端点；只有 `pending_confirmation` 可确认。
-2. **M3.6**：在守护进程启动和后台 ticker 中调用现有过期回滚入口，确保重启后继续处理持久化 deadline。
-3. **M3.6 回归**：API 层只调用 `ChangeSetExecutionService`，补齐并发执行、客户端断开、超时和错误映射测试，不提供绕开事务的立即应用路径。
-4. **M3.7**：增加 `audit_events`，为每次 ChangeSet 保存操作者、结果和脱敏诊断，并实现管理会话 keepalive。
+1. **M4.1（下一步）**：通过 Docker Engine API 实现 networks、containers、published ports 的只读发现，不改写 Docker 资源。
+2. **M4.2**：建立 LAN/Docker/WAN Zone 模型与默认拒绝策略，明确 RouteForge 和 Docker 的 nftables 所有权边界。
+3. **M4.3**：实现显式端口转发计划和 ChangeSet 参与者，继续复用 M3 的认证、审计、快照和恢复闭环。
+4. **M4 回归**：覆盖 Docker restart、容器出网、LAN 访问 published port、WAN 默认拒绝及显式转发。
 
 ## 8. 测试与已知限制
 
@@ -149,9 +159,9 @@ cd web && npm run build
 ./scripts/test-m35-integration.sh
 ```
 
-已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、活跃互斥、确认截止、主动与超时回滚、事务逆序恢复、SPA fallback/缓存/API 隔离。M3.5 隔离集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。单二进制已验证首页、深链接、哈希静态资源和状态 API。
+已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、并发申请、客户端断开、确认截止、主动与周期超时回滚、会话绑定确认和失联回滚、认证/CSRF/cookie 刷新、审计 actor 与敏感信息脱敏、执行 API 错误映射、事务逆序恢复、SPA fallback/缓存/API 隔离。M3.5 隔离集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。
 
-已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；namespace 测试以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。真实参与者尚未挂接到守护进程，因此当前 API 仍不会改网，也不应将当前代码当作已可部署的路由器管理工具。
+已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；namespace 测试以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。管理会话目前只有固定 `admin` actor，尚未提供多账户/RBAC、登录限流、内建 TLS 或 Unix socket；面向 LAN 部署必须使用 HTTPS 反向代理和 `-secure-cookies`。
 
 ## 9. Git 与密钥说明
 
