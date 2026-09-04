@@ -39,6 +39,45 @@ type managedInterfaceRecord struct {
 
 func (managedInterfaceRecord) TableName() string { return "managed_interfaces" }
 
+type portForwardRecord struct {
+	ID             string `gorm:"column:id;primaryKey"`
+	Name           string `gorm:"column:name;not null"`
+	WANInterfaceID string `gorm:"column:wan_interface_id;not null"`
+	Protocol       string `gorm:"column:protocol;not null"`
+	ExternalPort   uint16 `gorm:"column:external_port;not null"`
+	TargetZone     string `gorm:"column:target_zone;not null"`
+	TargetIP       string `gorm:"column:target_ip;not null"`
+	TargetPort     uint16 `gorm:"column:target_port;not null"`
+	CreatedAtText  string `gorm:"column:created_at;not null"`
+	UpdatedAtText  string `gorm:"column:updated_at;not null"`
+}
+
+func (portForwardRecord) TableName() string { return "port_forwards" }
+
+func portForwardRecordFromDomain(item domain.PortForward) portForwardRecord {
+	return portForwardRecord{
+		ID: item.ID, Name: item.Name, WANInterfaceID: item.WANInterfaceID, Protocol: string(item.Protocol),
+		ExternalPort: item.ExternalPort, TargetZone: string(item.TargetZone), TargetIP: item.TargetIP, TargetPort: item.TargetPort,
+		CreatedAtText: item.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAtText: item.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	}
+}
+
+func (r portForwardRecord) toDomain() (domain.PortForward, error) {
+	createdAt, err := parseTime(r.CreatedAtText)
+	if err != nil {
+		return domain.PortForward{}, err
+	}
+	updatedAt, err := parseTime(r.UpdatedAtText)
+	if err != nil {
+		return domain.PortForward{}, err
+	}
+	return domain.PortForward{
+		ID: r.ID, Name: r.Name, WANInterfaceID: r.WANInterfaceID, Protocol: domain.TransportProtocol(r.Protocol),
+		ExternalPort: r.ExternalPort, TargetZone: domain.ZoneID(r.TargetZone), TargetIP: r.TargetIP, TargetPort: r.TargetPort,
+		CreatedAt: createdAt, UpdatedAt: updatedAt,
+	}, nil
+}
+
 func managedInterfaceRecordFromDomain(item domain.ManagedInterface) (managedInterfaceRecord, error) {
 	dns, err := json.Marshal(item.IPv4.DNS)
 	if err != nil {

@@ -50,6 +50,21 @@ type auditApplication interface {
 	List(context.Context, int) ([]domain.AuditEvent, error)
 }
 
+type dockerApplication interface {
+	List(context.Context) (domain.DockerInventory, error)
+}
+
+type zoneApplication interface {
+	List(context.Context) (domain.ZoneOverview, error)
+}
+
+type portForwardApplication interface {
+	List(context.Context) (int64, []domain.PortForward, error)
+	Create(context.Context, int64, domain.PortForwardRequest) (int64, domain.PortForward, error)
+	Update(context.Context, int64, string, domain.PortForwardRequest) (int64, domain.PortForward, error)
+	Delete(context.Context, int64, string) (int64, error)
+}
+
 type Server struct {
 	interfaces    interfaceApplication
 	network       networkApplication
@@ -57,6 +72,9 @@ type Server struct {
 	execution     changeSetExecutionApplication
 	sessions      sessionApplication
 	audit         auditApplication
+	docker        dockerApplication
+	zones         zoneApplication
+	portForwards  portForwardApplication
 	secureCookies bool
 	logger        *slog.Logger
 	web           http.Handler
@@ -74,6 +92,18 @@ func WithSecurity(sessions sessionApplication, audit auditApplication, secureCoo
 		server.audit = audit
 		server.secureCookies = secureCookies
 	}
+}
+
+func WithDocker(docker dockerApplication) Option {
+	return func(server *Server) { server.docker = docker }
+}
+
+func WithZones(zones zoneApplication) Option {
+	return func(server *Server) { server.zones = zones }
+}
+
+func WithPortForwards(portForwards portForwardApplication) Option {
+	return func(server *Server) { server.portForwards = portForwards }
 }
 
 func NewServer(interfaces interfaceApplication, network networkApplication, changesets changeSetApplication, execution changeSetExecutionApplication, logger *slog.Logger, options ...Option) *Server {
@@ -111,6 +141,18 @@ func (s *Server) Handler() http.Handler {
 	protected.POST("/changesets/:id/apply", s.applyChangeSet)
 	protected.POST("/changesets/:id/confirm", s.confirmChangeSet)
 	protected.POST("/changesets/:id/rollback", s.rollbackChangeSet)
+	if s.docker != nil {
+		protected.GET("/docker/services", s.listDockerServices)
+	}
+	if s.zones != nil {
+		protected.GET("/zones", s.listZones)
+	}
+	if s.portForwards != nil {
+		protected.GET("/port-forwards", s.listPortForwards)
+		protected.POST("/port-forwards", s.createPortForward)
+		protected.PUT("/port-forwards/:id", s.updatePortForward)
+		protected.DELETE("/port-forwards/:id", s.deletePortForward)
+	}
 	if s.sessions != nil {
 		protected.POST("/session/keepalive", s.keepAliveSession)
 		protected.DELETE("/session", s.deleteSession)

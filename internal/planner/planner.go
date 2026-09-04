@@ -112,6 +112,7 @@ func validate(config domain.ConfigSnapshot) []Diagnostic {
 	if len(config.LAN.PortInterfaceIDs) == 0 {
 		diagnostics = append(diagnostics, Diagnostic{Severity: SeverityWarning, Code: "no_bridge_ports", Path: "lan.portInterfaceIds", Message: "LAN bridge currently has no physical ports"})
 	}
+	validatePortForwards(&diagnostics, config)
 	return diagnostics
 }
 
@@ -164,8 +165,9 @@ func plan(config domain.ConfigSnapshot) []PlanStep {
 		{ID: "network.bridge", Kind: "networkmanager", Summary: "Create or update LAN bridge " + config.LAN.BridgeName + " with " + config.LAN.CIDR, Risk: "high", Reversible: true},
 		{ID: "network.wan", Kind: "networkmanager", Summary: "Configure managed WAN connection", Risk: "high", Reversible: true},
 		{ID: "kernel.ipv4-forward", Kind: "sysctl", Summary: "Set net.ipv4.ip_forward=" + fmt.Sprint(config.Forwarding.Enabled), Risk: "medium", Reversible: true},
-		{ID: "firewall.routeforge", Kind: "nftables", Summary: "Load RouteForge-only IPv4 forwarding and masquerade tables", Risk: "high", Reversible: true},
+		{ID: "firewall.routeforge", Kind: "nftables", Summary: "Apply LAN/Docker/WAN Zone policy and LAN masquerade in RouteForge-owned tables", Risk: "high", ResourceIDs: []string{"zone:lan", "zone:docker", "zone:wan"}, Reversible: true},
 	}
+	steps = append(steps, planPortForwards(config.PortForwards)...)
 	if config.DHCP.Enabled {
 		steps = append(steps, PlanStep{ID: "dhcp.dnsmasq", Kind: "dnsmasq", Summary: "Render and reload DHCP/DNS on " + config.LAN.BridgeName, Risk: "medium", Reversible: true})
 	}

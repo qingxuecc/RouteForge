@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { APIError, api } from './api'
+import DockerOverview from './components/DockerOverview.vue'
 import InterfaceSections from './components/InterfaceSections.vue'
 import ManageInterfaceDialog from './components/ManageInterfaceDialog.vue'
 import NetworkSettingsForm from './components/NetworkSettingsForm.vue'
-import type { ChangeSet, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult } from './types'
+import PortForwardManager from './components/PortForwardManager.vue'
+import ZoneOverview from './components/ZoneOverview.vue'
+import { usePortForwards } from './composables/usePortForwards'
+import type { ChangeSet, DockerInventory, InterfaceView, ManageRequest, NetworkSettings, StatusResponse, ValidationResult, ZoneOverview as ZoneOverviewModel } from './types'
 
 const interfaces = ref<InterfaceView[]>([])
 const status = ref<StatusResponse | null>(null)
@@ -14,12 +18,22 @@ const submitting = ref(false)
 const message = ref('')
 const authenticated = ref(false)
 const bootstrapToken = ref('')
+const dockerInventory = ref<DockerInventory | null>(null)
+const zoneOverview = ref<ZoneOverviewModel | null>(null)
 let keepaliveTimer: number | undefined
 const selected = ref<InterfaceView | null>(null)
 const staticDNS = ref('')
 const settings = ref<NetworkSettings>({ lan: { bridgeName: 'br-lan', cidr: '10.10.1.1/24', portInterfaceIds: [] }, dhcp: { enabled: true, rangeStart: '10.10.1.100', rangeEnd: '10.10.1.200', lease: '12h', domain: 'lan', upstreamDns: [] }, forwarding: { enabled: true } })
 const validation = ref<ValidationResult | null>(null)
 const frozenChangeSet = ref<ChangeSet | null>(null)
+const {
+  items: portForwards,
+  manager: portForwardManager,
+  load: loadPortForwards,
+  save: savePortForward,
+  remove: removePortForward,
+  clear: clearPortForwards,
+} = usePortForwards(generation, submitting, message, invalidatePlan)
 const form = reactive<ManageRequest>({
   displayName: '',
   purpose: 'wan',
@@ -52,11 +66,13 @@ async function load(): Promise<void> {
   loading.value = true
   message.value = ''
   try {
-    const [nextStatus, nextInterfaces, nextSettings] = await Promise.all([api.status(), api.interfaces(), api.networkSettings()])
+    const [nextStatus, nextInterfaces, nextSettings, nextDockerInventory, nextZoneOverview] = await Promise.all([api.status(), api.interfaces(), api.networkSettings(), discoverDocker(), discoverZones(), loadPortForwards()])
     status.value = nextStatus
     interfaces.value = nextInterfaces.items
     generation.value = nextInterfaces.generation
     settings.value = { lan: nextSettings.lan, dhcp: nextSettings.dhcp, forwarding: nextSettings.forwarding }
+    dockerInventory.value = nextDockerInventory
+    zoneOverview.value = nextZoneOverview
     validation.value = null
     frozenChangeSet.value = null
     authenticated.value = true
@@ -65,6 +81,30 @@ async function load(): Promise<void> {
     message.value = error instanceof Error ? error.message : '无法连接 RouteForge API'
   } finally {
     loading.value = false
+  }
+}
+
+async function discoverZones(): Promise<ZoneOverviewModel | null> {
+  try {
+    return await api.zones()
+  } catch {
+    return null
+  }
+}
+
+async function discoverDocker(): Promise<DockerInventory> {
+  try {
+    return await api.dockerServices()
+  } catch {
+    return {
+      available: false,
+      diagnostic: 'Docker 发现请求失败',
+      observedAt: new Date().toISOString(),
+      engine: { version: '', apiVersion: '', os: '', arch: '' },
+      networks: [],
+      containers: [],
+      publishedPorts: [],
+    }
   }
 }
 
@@ -116,6 +156,9 @@ async function logout(): Promise<void> {
   authenticated.value = false
   status.value = null
   interfaces.value = []
+  dockerInventory.value = null
+  zoneOverview.value = null
+  clearPortForwards()
   message.value = '管理会话已退出；该会话尚未确认的 ChangeSet 将自动回滚。'
 }
 
@@ -209,6 +252,11 @@ async function unmanage(item: InterfaceView): Promise<void> {
   }
 }
 
+function invalidatePlan(): void {
+  validation.value = null
+  frozenChangeSet.value = null
+}
+
 onMounted(initialize)
 onBeforeUnmount(stopKeepalive)
 </script>
@@ -240,6 +288,9 @@ onBeforeUnmount(stopKeepalive)
       <div v-if="status?.missingBindings" class="warning">{{ status.missingBindings }} 个已纳管接口需要处理</div>
     </section>
 
+    <DockerOverview :inventory="dockerInventory" />
+    <ZoneOverview :overview="zoneOverview" />
+    <PortForwardManager ref="portForwardManager" :items="portForwards" :interfaces="interfaces" :submitting="submitting" @save="savePortForward" @remove="removePortForward" />
     <InterfaceSections :managed="managed" :available="available" :needs-attention="needsAttention" @manage="openManage" @unmanage="unmanage" />
     <NetworkSettingsForm v-model:settings="settings" :validation="validation" :frozen-change-set="frozenChangeSet" :submitting="submitting" :lan-port-candidates="lanPortCandidates" @save="saveNetwork" @preview="previewPlan" @freeze="freezeChangeSet" />
     <ManageInterfaceDialog v-model:selected="selected" v-model:form="form" v-model:static-d-n-s="staticDNS" :submitting="submitting" @submit="manage" />

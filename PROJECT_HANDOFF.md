@@ -1,10 +1,10 @@
 # RouteForge 项目交接文档
 
-> 交接时间：2026-09-03
-> 基线提交：`51ed0b0 feat: complete M3.5 and reorganize project structure`（工作区包含尚未提交的 M3.6–M3.7 开发）
+> 交接时间：2026-09-04
+> 本次交付：M4.1–M4.4；前序基线为 `49a12bc feat: complete M3 secure apply workflow`
 > GitHub：`git@github.com:qingxuecc/RouteForge.git`
 > 当前分支：`master`
-> 当前执行位置：M3.1–M3.7 已完成；下一阶段为 `M4.1` Docker 只读发现
+> 当前执行位置：M3.1–M3.7、M4.1–M4.4 已完成；下一阶段为 `M5` Beta 与扩展基础（未开始）
 
 ## 1. 项目目标
 
@@ -25,9 +25,13 @@ RouteForge 是标准 Linux 网络组件的路由器控制平面。目标是在�
 | M3：ChangeSet 基础 | 已实现 | 配置/计划冻结、快照持久化、原子状态迁移、单活互斥、应用期间草稿锁定、通用执行服务和超时回滚入口已实现 |
 | M3：Linux 事务参与者 | 已实现并通过隔离集成测试 | 四类参与者均实现快照、应用、端到端本机健康检查和恢复；工厂按 NetworkManager → sysctl → nftables → dnsmasq 组装，事务失败时逆序恢复 |
 | M3：安全应用闭环 | 已完成 | 守护进程接线真实参与者，提供 apply/confirm/rollback API、重启恢复、哈希令牌管理会话、CSRF、Web keepalive、可信 actor、结构化脱敏审计及会话失联回滚 |
+| M4：Docker 只读发现 | 已完成 | 直接通过 Docker Engine Unix Socket 发现版本、网络、容器、地址和 published ports；提供认证 API、不可用降级与 Web 风险概览，不依赖 CLI、不修改 Docker |
+| M4：Zone 默认策略 | 已完成 | 内置 LAN/Docker/WAN Zone 及六向默认矩阵；发现 Docker bridge 并通过安全 ChangeSet 写入 RouteForge 专属 filter 表，拒绝 WAN→Docker/Docker→LAN，不修改 Docker 自有规则或 NAT |
+| M4：显式端口转发 | 已完成 | 独立草稿 CRUD、GORM 持久化、WAN/Docker/冲突校验、高风险计划、专属 DNAT/filter 规则、Web 管理及 namespace 应用/回滚验证 |
+| M4：生命周期与流量回归 | 已完成 | 稳定 WAN/LAN 安全边界、脱离运行态发现的恢复工厂；Docker 29.7.2 iptables/nftables 双后端真实 TCP/UDP 流量、重启、网络删除/重建及目标消失时回滚均通过 |
 | 单二进制打包 | 已实现 | `scripts/build.sh` 构建 Vue 并通过 Go embed 生成同时提供 SPA 与 API 的二进制及 tar.gz/checksum |
 | 后端框架优化 | 已实现 | HTTP 路由和中间件已迁移至 Gin；SQLite repository 已迁移至 GORM，并保留纯 Go/无 CGO 发布构建 |
-| 多角色 RBAC、Docker 发现、Debian 包 | 未开始 | 保留在后续 M4/M5；MVP 固定 `admin` actor 已完成 |
+| 多角色 RBAC、Debian 包 | 未开始 | 保留在后续扩展/M5；MVP 固定 `admin` actor 已完成 |
 
 草稿 API 不会修改主机；认证会话显式调用 ChangeSet `apply` API 才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl。服务默认只允许 loopback 上的非 Secure cookie；非回环监听必须由 HTTPS 反向代理保护并启用 `-secure-cookies`。
 
@@ -37,6 +41,7 @@ RouteForge 是标准 Linux 网络组件的路由器控制平面。目标是在�
 cmd/routeforged/            守护进程入口（Gin + GORM/SQLite）
 internal/api/               Gin 路由、中间件、If-Match 并发控制、JSON 错误响应
 internal/domain/            接口、网络配置、ChangeSet 实体
+internal/discovery/docker/  Docker Engine HTTP/Unix Socket 只读客户端与响应映射
 internal/service/           草稿接口、网络设置、ChangeSet 冻结服务
 internal/planner/           M2 校验器与执行计划生成器
 internal/backend/           NetworkManager、nftables、dnsmasq、sysctl 适配
@@ -58,12 +63,17 @@ web/                         Vue 3 + TypeScript（Vite）管理界面
 - `internal/daemon/recovery_scheduler.go`：API 启动前同步恢复已过期 ChangeSet，并在后台周期检查持久化 deadline。
 - `internal/backend/*/participant.go`：参与者生命周期编排；复杂的快照、健康检查和协议校验按职责放在同包的 `snapshot.go`、`health.go` 等文件。
 - `internal/backend/linux/factory.go`：按 MAC 解析当前 ifname，渲染工件并以安全顺序创建事务参与者。
+- `internal/backend/linux/recovery.go`：仅按后端路径构造恢复参与者，不重新发现 Docker/接口或校验已消失的 desired target。
+- `internal/domain/zone.go`、`internal/service/zones.go`：内置 Zone、默认转发矩阵、Docker bridge 运行态成员和所有权声明。
+- `internal/domain/port_forward.go`、`internal/service/port_forwards.go`、`internal/store/port_forward_repository.go`：PortForward 模型、业务校验、审计及 generation 事务持久化。
+- `internal/backend/nftables/port_forward.go`：将冻结的显式 WAN 入站编译为 RouteForge 专属 DNAT 和 filter 例外。
 - `internal/backend/filetxn/file.go`：同目录临时文件、`fsync`、原子重命名和文件模式恢复。
 - `internal/store/`：SQLite 连接、迁移、配置仓储、ChangeSet 仓储和 GORM 映射按变化原因拆分。
 - `internal/api/`：Gin 路由装配、资源处理器、响应映射和中间件分文件组织。
 - `web/src/components/`：接口列表、网络设置表单与纳管弹窗；`App.vue` 只负责页面状态和 API 协调。
 - `test/integration/m35_linux_test.go`、`m35_runner_test.go`、`m35_fixtures_test.go`：分别负责 M3.5 场景、隔离运行器和断言夹具。
 - `scripts/test-m35-integration.sh`：创建一次性 user/network/mount namespace、veth、独立 D-Bus/NetworkManager 并运行 M3.5 测试。
+- `scripts/test-m44-integration.sh`、`test/integration/m44_*`：隔离私有 dockerd，按环境、流量、ChangeSet 和生命周期场景拆分双后端回归；`test/fixtures/netprobe` 提供离线静态探针镜像。
 - `scripts/build.sh`：构建 Vue、临时装载 embed 资源、编译单二进制并生成发布压缩包。
 
 ## 4. Linux 开发环境准备
@@ -106,7 +116,7 @@ npm run dev
 ./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
 ```
 
-Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、`dnsmasq`、`systemctl`、`sysctl`，并且 RouteForge 进程必须具备相应管理权限。Docker、firewalld、ufw 的冲突检查尚未实现。
+Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、`dnsmasq`、`systemctl`、`sysctl`，并且 RouteForge 进程必须具备相应管理权限。已实现端口转发与 Docker published host-port 的冲突检查；完整的 Docker、firewalld、ufw 防火墙共存检查尚未实现。
 
 ## 5. 现有 API
 
@@ -117,6 +127,10 @@ Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、
 | GET | `/api/v1/status` | 发现状态、配置 generation、活动 ChangeSet 摘要 |
 | GET | `/api/v1/config` | 返回当前完整草稿快照与 generation |
 | GET | `/api/v1/interfaces` | 操作系统发现的接口与纳管绑定状态 |
+| GET | `/api/v1/docker/services` | 只读发现 Docker Engine、网络、容器和 published ports；Engine 不可用时仍返回 200 状态模型 |
+| GET | `/api/v1/zones` | 返回 LAN/Docker/WAN Zone 成员、默认转发矩阵和 RouteForge/Docker 所有权边界 |
+| GET/POST | `/api/v1/port-forwards` | 列出或创建显式 WAN 入站草稿；POST 需 `If-Match` |
+| PUT/DELETE | `/api/v1/port-forwards/{id}` | 更新或删除端口转发草稿；需 `If-Match` |
 | POST | `/api/v1/interfaces/{observedID}/manage` | 写接口草稿，需 `If-Match` |
 | POST | `/api/v1/interfaces/{id}/unmanage` | 解除草稿纳管，需 `If-Match` |
 | GET/PUT | `/api/v1/network/settings` | 读/写 LAN、DHCP、forwarding 草稿；PUT 需 `If-Match` |
@@ -139,14 +153,12 @@ Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、
 5. 对当前 WAN、LAN bridge、API 监听地址的变更必须在快照完成后应用，并且支持远程确认超时回滚。
 6. 不要把 SSH 私钥、GitHub token、PPPoE 凭据、会话 token 写入仓库、SQLite 审计或日志。
 
-## 7. 推荐的下一步：进入 M4
+## 7. 推荐的下一步：M5 Beta 与扩展基础
 
-M3.7 已完成。下一批按以下顺序继续，保持每一步可测试：
+M3 和 M4 已完成。下一阶段保持每一步可测试，优先处理：
 
-1. **M4.1（下一步）**：通过 Docker Engine API 实现 networks、containers、published ports 的只读发现，不改写 Docker 资源。
-2. **M4.2**：建立 LAN/Docker/WAN Zone 模型与默认拒绝策略，明确 RouteForge 和 Docker 的 nftables 所有权边界。
-3. **M4.3**：实现显式端口转发计划和 ChangeSet 参与者，继续复用 M3 的认证、审计、快照和恢复闭环。
-4. **M4 回归**：覆盖 Docker restart、容器出网、LAN 访问 published port、WAN 默认拒绝及显式转发。
+1. Debian 包与 systemd 安装、升级、卸载流程，并在完整 Debian VM 中验证。
+2. 备份恢复、兼容性矩阵及安全审查；不要把 namespace 通过等同于完整系统交付验收。
 
 ## 8. 测试与已知限制
 
@@ -154,14 +166,21 @@ M3.7 已完成。下一批按以下顺序继续，保持每一步可测试：
 
 ```bash
 go test ./...
+go test -race ./...
+go vet ./...
 cd web && npm run build
 ./scripts/build.sh
 ./scripts/test-m35-integration.sh
+./scripts/test-m44-integration.sh
 ```
 
-已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、并发申请、客户端断开、确认截止、主动与周期超时回滚、会话绑定确认和失联回滚、认证/CSRF/cookie 刷新、审计 actor 与敏感信息脱敏、执行 API 错误映射、事务逆序恢复、SPA fallback/缓存/API 隔离。M3.5 隔离集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。
+2026-09-04 已对 M4.3 内嵌 Web 二进制完成临时 SQLite/loopback 冒烟验证：页面及静态资源、登录、未认证拒绝、CSRF 拒绝、TCP/UDP 端口转发 CRUD、generation 冲突、重复端口拒绝、配置快照、WAN exposure warning 和审计事件。测试未对宿主机执行 ChangeSet apply；临时实例已停止，测试凭据和数据库已清理。nftables 集成验证包含 DNAT 本机目的地址限制，以及 filter 的 DNAT 状态/原始目的端口限制。
 
-已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；namespace 测试以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。管理会话目前只有固定 `admin` actor，尚未提供多账户/RBAC、登录限流、内建 TLS 或 Unix socket；面向 LAN 部署必须使用 HTTPS 反向代理和 `-secure-cookies`。
+M4.4 已用 Docker 29.7.2 的 iptables、原生 nftables 两种后端完成真实 TCP/UDP 流量与生命周期回归，脚本需要 `sudo -n` 及 root namespace 权限，使用本地静态镜像，不访问宿主 Docker。防护绑定稳定 WAN/LAN 边界，因此新 bridge 无须等待发现刷新；已删除成员在下一次 ChangeSet 中清除，不自动重绑显式目标 IP。Docker unavailable/target 消失不会阻止快照回滚。既有连接仍按 conntrack established/related 处理。
+
+已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、并发申请、客户端断开、确认截止、主动与周期超时回滚、会话绑定确认和失联回滚、认证/CSRF/cookie 刷新、审计 actor 与敏感信息脱敏、Docker Engine 响应映射/不可用降级/异常隔离、Zone 成员/默认矩阵、PortForward CRUD/generation/目标归属/端口冲突/计划风险、Docker bridge nft 渲染与注入防护、执行 API 错误映射、事务逆序恢复、SPA fallback/缓存/API 隔离。namespace 集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖显式 DNAT 语法/应用、应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。M4.1 另已对本机 Docker Engine 29.7.2 完成真实只读冒烟验证。
+
+已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；M3.5 以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in；M4.4 使用真实 Docker/firewall/流量但预配置 LAN/WAN fixture。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。Docker 共存需要管理员保持兼容的全局转发策略（iptables 部署可配置 `ip-forward-no-drop`）；RouteForge 不覆盖其他防火墙的 DROP。测试中观察到 Docker 29.7.2 原生 nftables 后端对同一容器端口配置两个 host-port 会报重复 masquerade 规则，因此未授权入口测试使用独立外部 DNAT 表；此 Docker 特性不在本次兼容承诺内。管理会话目前只有固定 `admin` actor，尚未提供多账户/RBAC、登录限流、内建 TLS 或 Unix socket；面向 LAN 部署必须使用 HTTPS 反向代理和 `-secure-cookies`。
 
 ## 9. Git 与密钥说明
 

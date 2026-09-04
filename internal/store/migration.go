@@ -20,6 +20,15 @@ func (r *SQLiteRepository) Migrate(ctx context.Context) error {
 			default_route INTEGER NOT NULL, mtu INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		);`,
 		`CREATE TABLE IF NOT EXISTS network_settings (id INTEGER PRIMARY KEY CHECK(id = 1), content TEXT NOT NULL);`,
+		`CREATE TABLE IF NOT EXISTS port_forwards (
+			id TEXT PRIMARY KEY, name TEXT NOT NULL, wan_interface_id TEXT NOT NULL,
+			protocol TEXT NOT NULL CHECK(protocol IN ('tcp', 'udp')),
+			external_port INTEGER NOT NULL CHECK(external_port BETWEEN 1 AND 65535),
+			target_zone TEXT NOT NULL CHECK(target_zone IN ('lan', 'docker')),
+			target_ip TEXT NOT NULL, target_port INTEGER NOT NULL CHECK(target_port BETWEEN 1 AND 65535),
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+			UNIQUE(wan_interface_id, protocol, external_port)
+		);`,
 		`CREATE TABLE IF NOT EXISTS changesets (
 			id TEXT PRIMARY KEY, base_generation INTEGER NOT NULL, state TEXT NOT NULL,
 			plan TEXT NOT NULL, config TEXT NOT NULL, warnings_acknowledged INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,

@@ -21,6 +21,8 @@ type config struct {
 	adminTokenFile            string
 	sessionTTL                time.Duration
 	secureCookies             bool
+	dockerSocket              string
+	dockerTimeout             time.Duration
 }
 
 func parseFlags() config {
@@ -36,6 +38,8 @@ func parseFlags() config {
 	flag.StringVar(&configuration.adminTokenFile, "admin-token-file", "", "path to a mode 0600 file containing the admin bootstrap token")
 	flag.DurationVar(&configuration.sessionTTL, "session-ttl", 20*time.Second, "management session lifetime without keepalive")
 	flag.BoolVar(&configuration.secureCookies, "secure-cookies", false, "mark management cookies Secure (required behind HTTPS)")
+	flag.StringVar(&configuration.dockerSocket, "docker-socket", "/var/run/docker.sock", "Docker Engine Unix socket used for read-only discovery")
+	flag.DurationVar(&configuration.dockerTimeout, "docker-timeout", 3*time.Second, "timeout for Docker Engine discovery requests")
 	flag.Parse()
 	return configuration
 }

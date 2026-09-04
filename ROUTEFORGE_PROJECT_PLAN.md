@@ -307,7 +307,7 @@ routeforge/
 
 ## 13. 里程碑
 
-> 执行进度更新：2026-09-03。**M3：安全应用机制已完成**。当前主线进入 M4：Docker 感知防火墙。
+> 执行进度更新：2026-09-04。**M3 安全应用机制、M4 Docker 感知防火墙已完成**。M4.4 已通过私有 Docker 双防火墙后端的生命周期及真实 TCP/UDP 回归；下一阶段为 M5 Beta 与扩展基础（未开始）。
 
 | 里程碑 | 当前状态 | 已交付 | 尚未达到的退出条件 |
 |---|---|---|---|
@@ -315,7 +315,7 @@ routeforge/
 | M1：只读发现与状态面 | 基础切片完成 | 系统接口发现、MAC 身份绑定、状态/API、Interfaces/Dashboard 页面 | NetworkManager profile/路由/nftables/dnsmasq/Docker 完整发现、drift 与诊断包 |
 | M2：单 WAN / LAN 基础路由 | 组件级完成 | 草稿编辑、WAN/LAN/DHCP/forwarding 模型、校验器、计划预览及已纳入安全事务的 Linux 工件 renderer/applier | 在 Debian VM 验证 bridge、NAT、DHCP/DNS 全链路 |
 | M3：安全应用机制 | **已完成** | 冻结 ChangeSet、快照/恢复、单活互斥、真实 Linux Participant、执行 API、健康探测、重启恢复、认证会话、CSRF、结构化审计、诊断脱敏、会话失联回滚及 namespace 故障注入 | — |
-| M4：Docker 感知防火墙 | **未开始（下一阶段）** | — | Docker 发现、Zone 策略、端口转发和生命周期回归 |
+| M4：Docker 感知防火墙 | **已完成** | Docker 只读发现、Zone/PortForward 全链路、安全边界、独立恢复工厂、Docker 29.7.2 iptables/nftables 双后端生命周期及真实 TCP/UDP 回归 | —（完整 Debian VM、安装包及更多版本兼容验证仍见 M0/M2/M5） |
 | M5：Beta 与扩展基础 | 未开始 | 单二进制 Web UI 打包已提前完成 | Debian 包、升级/卸载、备份恢复、兼容验证和安全审查 |
 
 ### 已完成批次：M3 安全应用闭环
@@ -328,7 +328,14 @@ routeforge/
 - [x] M3.6：接入守护进程并暴露 apply、confirm、rollback API；增加启动恢复、周期性超时回滚、并发申请、客户端断开及错误映射回归。
 - [x] M3.7：增加 `audit_events`、可信请求操作者、诊断脱敏、哈希令牌管理会话、双提交 CSRF、Web keepalive，以及会话绑定确认与失联回滚。
 
-M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecutionService` 调用真实参与者，禁止新增绕过快照、认证、审计、确认窗口和自动回滚的路径。下一批从 M4 的 Docker 只读发现开始。
+M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecutionService` 调用真实参与者，禁止新增绕过快照、认证、审计、确认窗口和自动回滚的路径。M4 已验证 Docker 生命周期与真实流量行为；生命周期保护使用稳定 WAN/LAN 边界，而非事件触发的后台规则写入，精确目标及成员刷新仍通过 ChangeSet。
+
+### 已完成批次：M4 Docker 感知防火墙
+
+- [x] M4.1：通过 Docker Engine Unix Socket 只读发现版本、网络、容器和 published ports；提供认证 API、不可用降级状态、端口暴露分类和 Web 概览，不修改 Docker 资源。
+- [x] M4.2：建立 LAN/Docker/WAN 内置 Zone、有效成员 API 与 Web 策略矩阵；ChangeSet 应用时将当前 Docker bridge 加入规则，允许 LAN→Docker、Docker→WAN，拒绝 Docker→LAN、WAN→LAN 和 WAN→Docker；只替换 `routeforge_filter`/`routeforge_nat`，不修改 Docker 表、链、NAT 或网络。
+- [x] M4.3：实现独立 PortForward GORM repository、generation/ChangeSet 锁、认证 CRUD API 和 Web 表单；校验 WAN UUID、TCP/UDP 端口唯一性、LAN 子网、Docker bridge/published target 及 Docker host-port 冲突；生成必须确认的 WAN exposure warning、稳定计划、RouteForge 专属 prerouting DNAT 和默认拒绝前的 filter 例外，并通过真实 namespace 应用/回滚验证。
+- [x] M4.4：稳定 WAN 入站/外部→LAN 边界消除新建、自定义和重建 Docker bridge 的发现窗口；恢复工厂不再依赖当前 Docker target 或接口发现。新增离线静态探针、私有 dockerd namespace 套件，验证 Docker 不可用时应用默认策略、daemon restart、网络删除/重建、失效目标拒绝及不可用时快照回滚、TCP/UDP 的 LAN/容器出网、LAN 访问、WAN 默认拒绝/显式转发、外部 DNAT 不越权、Docker/RouteForge/外部表所有权。Docker 29.7.2 的 iptables 与原生 nftables 后端均通过。
 
 ### M0：设计与实验环境
 

@@ -20,6 +20,10 @@ type InterfaceDiscoverer interface {
 	Interfaces(context.Context) ([]domain.ObservedInterface, error)
 }
 
+type DockerInventoryReader interface {
+	List(context.Context) (domain.DockerInventory, error)
+}
+
 type Paths struct {
 	NetworkManagerConnections string
 	SysctlDropIn              string
@@ -38,10 +42,17 @@ func DefaultPaths() Paths {
 type ParticipantFactory struct {
 	runner     command.Runner
 	discoverer InterfaceDiscoverer
+	docker     DockerInventoryReader
 	paths      Paths
 }
 
-func NewParticipantFactory(runner command.Runner, discoverer InterfaceDiscoverer, paths Paths) *ParticipantFactory {
+type ParticipantFactoryOption func(*ParticipantFactory)
+
+func WithDockerInventory(docker DockerInventoryReader) ParticipantFactoryOption {
+	return func(factory *ParticipantFactory) { factory.docker = docker }
+}
+
+func NewParticipantFactory(runner command.Runner, discoverer InterfaceDiscoverer, paths Paths, options ...ParticipantFactoryOption) *ParticipantFactory {
 	defaults := DefaultPaths()
 	if paths.NetworkManagerConnections == "" {
 		paths.NetworkManagerConnections = defaults.NetworkManagerConnections
@@ -52,7 +63,11 @@ func NewParticipantFactory(runner command.Runner, discoverer InterfaceDiscoverer
 	if paths.DNSMasqInclude == "" {
 		paths.DNSMasqInclude = defaults.DNSMasqInclude
 	}
-	return &ParticipantFactory{runner: runner, discoverer: discoverer, paths: paths}
+	factory := &ParticipantFactory{runner: runner, discoverer: discoverer, paths: paths}
+	for _, option := range options {
+		option(factory)
+	}
+	return factory
 }
 
 func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnapshot) ([]transaction.Participant, error) {
@@ -79,7 +94,14 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 		return nil, err
 	}
 	wan := configuredWAN(config.Interfaces)
-	rules, err := nftables.Render(nftables.RenderInput{LAN: config.LAN, WANIfName: wanName})
+	dockerInventory, err := f.dockerInventory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("discover Docker Zone members for ChangeSet: %w", err)
+	}
+	rules, err := nftables.Render(nftables.RenderInput{
+		LAN: config.LAN, WANInterfaceID: wan.ID, WANIfName: wanName,
+		Docker: dockerInventory, PortForwards: config.PortForwards,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +142,17 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 		nftables.NewParticipant(f.runner, f.paths.TemporaryDirectory, rules),
 		dnsmasq.NewParticipantWithHealth(f.runner, f.paths.DNSMasqInclude, dnsConfig, dnsHealth),
 	}, nil
+}
+
+func (f *ParticipantFactory) dockerInventory(ctx context.Context) (domain.DockerInventory, error) {
+	if f.docker == nil {
+		return domain.DockerInventory{}, nil
+	}
+	inventory, err := f.docker.List(ctx)
+	if err != nil {
+		return domain.DockerInventory{}, err
+	}
+	return inventory, nil
 }
 
 func configuredWAN(interfaces []domain.ManagedInterface) domain.ManagedInterface {

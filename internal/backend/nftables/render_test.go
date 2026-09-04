@@ -1,0 +1,139 @@
+package nftables
+
+import (
+	"strings"
+	"testing"
+
+	"routeforge/internal/domain"
+)
+
+func TestRenderBuildsDockerAwareDefaultDenyRules(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "enp1s0",
+		Docker: domain.DockerInventory{Available: true, Networks: []domain.DockerNetwork{
+			{ID: "default", Driver: "bridge", InterfaceName: "docker0"},
+			{ID: "custom", Driver: "bridge", InterfaceName: "br-abcdef012345"},
+			{ID: "duplicate", Driver: "bridge", InterfaceName: "docker0"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`iifname "br-lan" drop comment "routeforge:zone-lan-input-deny"`,
+		`iifname "br-lan" oifname { "br-abcdef012345", "docker0" } accept comment "routeforge:zone-lan-docker"`,
+		`iifname { "br-abcdef012345", "docker0" } oifname "enp1s0" accept comment "routeforge:zone-docker-wan"`,
+		`iifname { "br-abcdef012345", "docker0" } oifname "br-lan" drop comment "routeforge:zone-docker-lan-deny"`,
+		`iifname "enp1s0" oifname { "br-abcdef012345", "docker0" } drop comment "routeforge:zone-wan-docker-deny"`,
+		`priority filter + 10; policy accept;`,
+	} {
+		if !strings.Contains(rules, expected) {
+			t.Fatalf("rules do not contain %q:\n%s", expected, rules)
+		}
+	}
+	if strings.Contains(rules, "flush ruleset") || strings.Contains(rules, "table ip docker") || strings.Contains(rules, "masquerade comment \"routeforge:docker") {
+		t.Fatalf("rules cross the Docker ownership boundary:\n%s", rules)
+	}
+}
+
+func TestRenderRejectsUnsafeDockerBridgeName(t *testing.T) {
+	_, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "enp1s0",
+		Docker: domain.DockerInventory{Available: true, Networks: []domain.DockerNetwork{{Driver: "bridge", InterfaceName: `docker0\" drop`}}},
+	})
+	if err == nil {
+		t.Fatal("expected unsafe Docker bridge name to be rejected")
+	}
+}
+
+func TestRenderAddsExplicitLANPortForwardBeforeDefaultDeny(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANInterfaceID: "wan-1", WANIfName: "enp1s0",
+		PortForwards: []domain.PortForward{{
+			ID: "forward-lan", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8443,
+			TargetZone: domain.ZoneLAN, TargetIP: "10.10.1.50", TargetPort: 443,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filterRule := `iifname "enp1s0" oifname "br-lan" ip daddr 10.10.1.50 tcp dport 443 ct state new ct status dnat ct original proto-dst 8443 accept comment "routeforge:port-forward:forward-lan"`
+	natRule := `iifname "enp1s0" fib daddr type local tcp dport 8443 dnat to 10.10.1.50:443 comment "routeforge:port-forward:forward-lan"`
+	if !strings.Contains(rules, filterRule) || !strings.Contains(rules, natRule) || !strings.Contains(rules, "priority dstnat - 10") {
+		t.Fatalf("port-forward rules are incomplete:\n%s", rules)
+	}
+	if strings.Index(rules, filterRule) > strings.Index(rules, `routeforge:zone-wan-lan-deny`) {
+		t.Fatalf("port-forward exception must precede WAN default deny:\n%s", rules)
+	}
+	if strings.Index(rules, filterRule) > strings.Index(rules, `routeforge:wan-boundary-deny`) {
+		t.Fatal("explicit forward must precede the lifecycle boundary deny")
+	}
+}
+
+func TestRenderAddsPublishedDockerTargetPortForward(t *testing.T) {
+	inventory := domain.DockerInventory{
+		Available:      true,
+		Networks:       []domain.DockerNetwork{{ID: "network-1", Driver: "bridge", InterfaceName: "docker0"}},
+		Containers:     []domain.DockerContainer{{ID: "container-1", Networks: []domain.DockerContainerNetwork{{NetworkID: "network-1", IPv4Address: "172.17.0.2"}}}},
+		PublishedPorts: []domain.DockerPublishedPort{{ContainerID: "container-1", HostPort: 8080, ContainerPort: 80, Protocol: "tcp", Exposure: domain.DockerExposureAllInterfaces}},
+	}
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANInterfaceID: "wan-1", WANIfName: "enp1s0", Docker: inventory,
+		PortForwards: []domain.PortForward{{ID: "forward-docker", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8080, TargetZone: domain.ZoneDocker, TargetIP: "172.17.0.2", TargetPort: 80}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rules, `oifname "docker0" ip daddr 172.17.0.2 tcp dport 80`) || !strings.Contains(rules, `tcp dport 8080 dnat to 172.17.0.2:80`) {
+		t.Fatalf("Docker port-forward rules are incomplete:\n%s", rules)
+	}
+}
+
+func TestRenderRejectsUnpublishedDockerTarget(t *testing.T) {
+	inventory := domain.DockerInventory{
+		Available:  true,
+		Networks:   []domain.DockerNetwork{{ID: "network-1", Driver: "bridge", InterfaceName: "docker0"}},
+		Containers: []domain.DockerContainer{{ID: "container-1", Networks: []domain.DockerContainerNetwork{{NetworkID: "network-1", IPv4Address: "172.17.0.2"}}}},
+	}
+	_, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANInterfaceID: "wan-1", WANIfName: "enp1s0", Docker: inventory,
+		PortForwards: []domain.PortForward{{ID: "forward-docker", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8080, TargetZone: domain.ZoneDocker, TargetIP: "172.17.0.2", TargetPort: 80}},
+	})
+	if err == nil {
+		t.Fatal("expected an unpublished Docker target to be rejected")
+	}
+}
+
+func TestRenderRejectsPortForwardThatShadowsDockerHostPort(t *testing.T) {
+	_, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANInterfaceID: "wan-1", WANIfName: "enp1s0",
+		Docker: domain.DockerInventory{Available: true, PublishedPorts: []domain.DockerPublishedPort{{
+			ContainerID: "other", HostPort: 8443, ContainerPort: 443, Protocol: "tcp", Exposure: domain.DockerExposureAllInterfaces,
+		}}},
+		PortForwards: []domain.PortForward{{ID: "forward-lan", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8443, TargetZone: domain.ZoneLAN, TargetIP: "10.10.1.50", TargetPort: 443}},
+	})
+	if err == nil {
+		t.Fatal("expected Docker host-port collision to be rejected")
+	}
+}
+
+func TestRenderProtectsManagedBoundariesWithoutDockerDiscovery(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "wan0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{
+		`iifname "wan0" drop comment "routeforge:wan-boundary-deny"`,
+		`iifname != "br-lan" oifname "br-lan" drop comment "routeforge:lan-boundary-deny"`,
+		`ct state established,related accept comment "routeforge:input-established"`,
+	} {
+		if !strings.Contains(rules, rule) {
+			t.Fatalf("missing lifecycle-safe boundary %q:\n%s", rule, rules)
+		}
+	}
+	if strings.Count(rules, "policy accept;") != 3 {
+		t.Fatal("unmanaged-to-unmanaged traffic must retain host policy")
+	}
+}

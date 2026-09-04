@@ -73,7 +73,7 @@ func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (it
 	if s.participants == nil {
 		return item, fmt.Errorf("no transaction participant factory is configured")
 	}
-	participants, err := s.participants.Build(ctx, config)
+	participants, err := s.buildForRestore(ctx, config)
 	if err != nil {
 		return item, fmt.Errorf("build transaction participants: %w", err)
 	}
@@ -102,6 +102,17 @@ func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (it
 		return rollingBack, err
 	}
 	return rolledBack, nil
+}
+
+// Recovery factories must not require the target topology to still exist.
+// Keep the fallback for factories whose Build is already discovery-independent.
+func (s *ChangeSetExecutionService) buildForRestore(ctx context.Context, config domain.ConfigSnapshot) ([]transaction.Participant, error) {
+	if factory, ok := s.participants.(interface {
+		BuildForRestore(context.Context) ([]transaction.Participant, error)
+	}); ok {
+		return factory.BuildForRestore(ctx)
+	}
+	return s.participants.Build(ctx, config)
 }
 
 func (s *ChangeSetExecutionService) finishAutomaticRollback(ctx context.Context, item domain.ChangeSet, cause error) (domain.ChangeSet, error) {

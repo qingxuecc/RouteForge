@@ -22,6 +22,12 @@ func (runnerStub) Run(context.Context, string, ...string) ([]byte, error) { retu
 
 var _ command.Runner = runnerStub{}
 
+type dockerInventoryStub struct{ inventory domain.DockerInventory }
+
+func (s dockerInventoryStub) List(context.Context) (domain.DockerInventory, error) {
+	return s.inventory, nil
+}
+
 func TestParticipantFactoryBuildsParticipantsInSafeOrder(t *testing.T) {
 	config := validConfig()
 	factory := NewParticipantFactory(runnerStub{}, discovererStub{items: []domain.ObservedInterface{
@@ -70,6 +76,23 @@ func TestParticipantFactoryIgnoresManagedBridgeWithInheritedPortMAC(t *testing.T
 	}}, Paths{})
 	if _, err := factory.Build(context.Background(), config); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestParticipantFactoryResolvesDockerBridgeZoneMembers(t *testing.T) {
+	factory := NewParticipantFactory(runnerStub{}, discovererStub{}, Paths{}, WithDockerInventory(dockerInventoryStub{inventory: domain.DockerInventory{
+		Available: true,
+		Networks: []domain.DockerNetwork{
+			{Driver: "bridge", InterfaceName: "docker0"},
+			{Driver: "host"},
+		},
+	}}))
+	inventory, err := factory.dockerInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory.Networks) != 2 || inventory.Networks[0].InterfaceName != "docker0" {
+		t.Fatalf("Docker inventory = %#v", inventory)
 	}
 }
 

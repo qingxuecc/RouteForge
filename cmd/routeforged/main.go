@@ -17,6 +17,7 @@ import (
 	linuxbackend "routeforge/internal/backend/linux"
 	"routeforge/internal/daemon"
 	"routeforge/internal/discovery"
+	dockerdiscovery "routeforge/internal/discovery/docker"
 	"routeforge/internal/security"
 	"routeforge/internal/service"
 	"routeforge/internal/store"
@@ -65,12 +66,15 @@ func run(ctx context.Context, configuration config, logger *slog.Logger) error {
 		return fmt.Errorf("configure management sessions: %w", err)
 	}
 	changesets := service.NewChangeSetService(repository, auditRecorder)
+	dockerService := service.NewDockerService(dockerdiscovery.NewUnixClient(configuration.dockerSocket, configuration.dockerTimeout))
+	zones := service.NewZoneService(interfaces, dockerService)
+	portForwards := service.NewPortForwardService(repository, dockerService, auditRecorder)
 	participantFactory := linuxbackend.NewParticipantFactory(command.ExecRunner{}, discoverer, linuxbackend.Paths{
 		NetworkManagerConnections: configuration.networkManagerConnections,
 		SysctlDropIn:              configuration.sysctlDropIn,
 		DNSMasqInclude:            configuration.dnsmasqInclude,
 		TemporaryDirectory:        configuration.temporaryDirectory,
-	})
+	}, linuxbackend.WithDockerInventory(dockerService))
 	execution := service.NewChangeSetExecutionService(repository, participantFactory, configuration.confirmationTimeout, auditRecorder)
 	recoveryScheduler := daemon.NewRecoveryScheduler(execution, configuration.rollbackCheckInterval, logger)
 	if err := recoveryScheduler.Start(ctx); err != nil {
@@ -82,6 +86,9 @@ func run(ctx context.Context, configuration config, logger *slog.Logger) error {
 		return err
 	}
 	serverOptions = append(serverOptions, api.WithSecurity(sessions, auditRecorder, configuration.secureCookies))
+	serverOptions = append(serverOptions, api.WithDocker(dockerService))
+	serverOptions = append(serverOptions, api.WithZones(zones))
+	serverOptions = append(serverOptions, api.WithPortForwards(portForwards))
 	server := api.NewServer(interfaces, network, changesets, execution, logger, serverOptions...)
 	httpServer := &http.Server{
 		Addr:              configuration.listenAddress,

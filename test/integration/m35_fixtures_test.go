@@ -33,6 +33,10 @@ func integrationConfig() domain.ConfigSnapshot {
 			{ID: "lan", PermanentMAC: "02:00:00:00:00:02", Purpose: domain.PurposeLANPort, IPv4: domain.IPv4Config{Method: domain.IPv4None}, MTU: 1500},
 		},
 		LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+		PortForwards: []domain.PortForward{{
+			ID: "integration-forward", Name: "Integration HTTPS", WANInterfaceID: "wan", Protocol: domain.ProtocolTCP,
+			ExternalPort: 8443, TargetZone: domain.ZoneLAN, TargetIP: "10.10.1.2", TargetPort: 443,
+		}},
 	}
 }
 
@@ -146,6 +150,14 @@ func assertHostApplied(t *testing.T, runner *integrationRunner, connections, dns
 		if _, err := runner.Run(context.Background(), "nft", "list", "table", table[0], table[1]); err != nil {
 			t.Fatalf("missing applied nftables table %s %s: %v", table[0], table[1], err)
 		}
+	}
+	filterRules, err := runner.Run(context.Background(), "nft", "list", "table", "inet", "routeforge_filter")
+	if err != nil || !strings.Contains(string(filterRules), "routeforge:port-forward:integration-forward") {
+		t.Fatalf("applied filter table is missing the port-forward exception: %v\n%s", err, filterRules)
+	}
+	natRules, err := runner.Run(context.Background(), "nft", "list", "table", "ip", "routeforge_nat")
+	if err != nil || !strings.Contains(string(natRules), "routeforge:port-forward:integration-forward") || !strings.Contains(string(natRules), "dnat") {
+		t.Fatalf("applied NAT table is missing port-forward DNAT: %v\n%s", err, natRules)
 	}
 	assertForeignNftablesTable(t, runner)
 	output, err := runner.Run(context.Background(), "sysctl", "-n", "net.ipv4.ip_forward")

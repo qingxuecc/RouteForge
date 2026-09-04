@@ -119,7 +119,7 @@ type DHCPBackend interface { Validate(context.Context, DHCPDNSConfig) ([]Diagnos
 | IPv4Config | method | DHCP 或 static；static 必有 CIDR，WAN static 必有网关 |
 | Zone | id、name、kind | MVP 内置 WAN/LAN/Docker；名称唯一 |
 | DHCP Scope | interfaceId、range、lease | 仅关联 LAN bridge；范围完全位于 LAN CIDR 且不包含路由器地址 |
-| PortForward | wanInterfaceId、protocol、externalPort、target | 目标属于 LAN/Docker；端口不重叠 |
+| PortForward | id、name、wanInterfaceId、protocol、externalPort、targetZone、targetIp、targetPort | WAN 使用稳定 UUID；目标属于 LAN/Docker；同 WAN 的协议/外部端口不重叠 |
 | ChangeSet | id、baseGeneration、state | 只允许从已验证草稿创建；状态单向迁移 |
 
 ### 4.3 SQLite 表
@@ -131,6 +131,7 @@ type DHCPBackend interface { Validate(context.Context, DHCPDNSConfig) ([]Diagnos
 | `snapshots` | 加密/压缩的各后端恢复材料与摘要 |
 | `audit_events` | 操作者、动作、对象、前后 generation、结果、脱敏详情 |
 | `interface_bindings` | RouteForge 接口 UUID 与永久 MAC/最后观察结果 |
+| `port_forwards` | 显式 WAN 入站 DNAT 草稿；唯一约束为 WAN、协议和外部端口 |
 | `management_sessions` | SHA-256 哈希后的会话/CSRF 令牌、来源、过期时间、最后活动时间 |
 
 所有数据库访问经 GORM repository 完成，写入使用 SQLite transaction；为保持无 CGO 单二进制，SQLite dialect 使用 `modernc.org/sqlite`。配置内容、计划及诊断采用 JSON。密码和令牌不写入 JSON、快照或审计详情。
@@ -196,7 +197,7 @@ Apply 前后以 D-Bus 读取设备、连接与激活状态。nmcli 适配仅做�
 
 RouteForge 只写：`table inet routeforge_filter` 与 `table ip routeforge_nat`。生成规则使用接口实际 ifname，但在每次配置变更和发现到接口重命名时重新渲染；每条规则有 `comment "routeforge:<resource-uuid>"`。
 
-filter 的 forward base chain 默认 `policy accept`：先允许已建立连接、LAN→WAN、Docker→WAN、LAN→Docker；再明确拒绝 WAN→LAN 与 WAN→Docker；PortForward 对应规则在拒绝前放行。input 链默认对 WAN 拒绝，允许 LAN 的 API、DHCP、DNS。nat postrouting 只实现 `oifname <wan> ip saddr <lan-cidr> masquerade`。加载前 `nft -c -f`，加载使用单一 atomic script，绝不全局 flush。
+filter 的 forward base chain 使用 `priority filter + 10`，确保 Docker 自有 filter 链之后仍可施加 RouteForge Zone 边界；全局 `policy accept` 避免接管与 WAN/LAN 无关的未知接口流量。规则先允许已建立连接、LAN→WAN、Docker→WAN、LAN→Docker，再插入逐条 PortForward 精确例外，最后拒绝 Docker→LAN、WAN→LAN、WAN→Docker 及稳定接口边界上的未授权流量。input 链先允许 established/related 回包，再允许 LAN 的 DHCP/DNS/HTTP/HTTPS，拒绝其他 LAN 输入及 WAN 主动输入。`routeforge_nat` 的 prerouting 使用 `priority dstnat - 10`，使显式 DNAT 在 Docker dstnat 之前执行；postrouting 只实现 LAN→WAN masquerade，Docker SNAT 始终由 Docker 管理。加载前 `nft -c -f`，加载使用单一 atomic script，绝不全局 flush。
 
 ### 8.3 dnsmasq 与 sysctl
 
@@ -205,6 +206,20 @@ filter 的 forward base chain 默认 `policy accept`：先允许已建立连接�
 ### 8.4 Docker
 
 通过 Docker API 或只读 CLI 获取 networks、containers、published ports。Docker zone 由 docker0 或发现到的 Docker bridge CIDR 表示，不能由 UI 直接改写 Docker 网络。若有 published port，WAN→Docker 仍必须被 RouteForge 显式拒绝，只有对应 PortForward 才放行。
+
+M4.1 采用 Docker Engine HTTP API 的 Unix Socket 直连实现，不依赖或执行 Docker CLI。读取 `/version`、`/networks` 和 `/containers/json?all=1`，响应限制为 16 MiB 并使用请求超时；输出按名称和端口稳定排序。`0.0.0.0`、`::` 或空 HostIP 标记为 `all_interfaces`，loopback 与指定地址分别标记。Engine 不存在或不可访问是可观察的 unavailable 状态，不能触发 Docker 启停或任何写操作。
+
+M4.2 将 bridge driver 网络映射为 Docker Zone 成员：优先读取 `com.docker.network.bridge.name`，默认 bridge 使用 `docker0`，其他合法 network ID 映射为 Docker 的 `br-<12位ID>` 接口名。`GET /zones` 返回三个内置 Zone、运行态成员、六条跨区默认策略和所有权声明。ChangeSet participant factory 在任何主机变更前重新读取 Docker 成员并渲染规则；异常响应会阻止应用，Engine 明确不可用则按可选组件处理为空 Zone（Docker target 的新应用仍会拒绝）。
+
+M4.3 的 PortForward 只修改配置草稿，使用 `If-Match` generation 和 active ChangeSet 锁防止覆盖。LAN target 必须是 LAN CIDR 内且不是路由器地址；Docker target 必须精确匹配 bridge 网络上的容器 IPv4、协议和已发布 container port。Docker 已在非 loopback 地址占用相同 host protocol/port 时，除非它正是同一 Docker target，否则拒绝保存并在应用前再次拒绝。规划器为每条规则生成高风险 `wan_port_exposure` warning；冻结后 nftables participant 才会通过既有快照、原子加载、健康检查、确认和回滚闭环应用 DNAT 与 filter 例外。
+
+DNAT 仅匹配从配置 WAN 进入、目的地址属于本机（`fib daddr type local`）且协议/外部端口一致的流量。filter 例外同时匹配 WAN、目标 bridge、目标 IPv4/端口、`ct status dnat` 和 conntrack 原始目的端口，避免将直接路由到目标服务的流量误认为显式端口转发。
+
+M4.4 用两个稳定边界补齐动态拓扑安全：在显式例外之后拒绝 `iifname WAN`，以及 `iifname != LAN && oifname LAN`。新建、自定义命名或重建的 Docker bridge 从首个数据包起即受默认拒绝保护，不依赖 Engine 在线、事件到达或轮询周期。生命周期协调因此无需后台越过 ChangeSet 写规则；成员列表随发现更新，失效成员和精确转发在下一次 ChangeSet 中更新。显式目标 IP 不自动重绑；已有连接遵循 established/related 策略。
+
+恢复路径通过 Linux `BuildForRestore` 直接构造四类快照恢复参与者，只使用固定后端路径，不重新发现接口、不重新渲染配置或验证 Docker target。所有权和快照内容校验仍由各参与者执行，Docker 不可用或目标消失时仍可恢复此前持久化快照。
+
+`scripts/test-m44-integration.sh` 在两套独立 root network/mount/PID namespace 中验证真实 Docker iptables/nftables 后端，预配置 LAN/WAN fixture、导入本地静态 TCP/UDP 探针镜像，所有 RouteForge 规则写入经真实 ChangeSet 执行服务。覆盖出网、LAN 访问、默认拒绝、显式转发、其他 DNAT 不越权、daemon 重启、网络删除/重建、目标失效及快照恢复、Docker/外部规则所有权。部署前需由管理员处理全局 FORWARD DROP 等其他防火墙冲突；RouteForge 不修改 Docker 配置或覆盖外部 DROP。参考 [Docker 防火墙共存说明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)。
 
 ## 9. REST API
 
@@ -231,6 +246,9 @@ filter 的 forward base chain 默认 `policy accept`：先允许已建立连接�
 | POST | `/changesets/{id}/rollback` | 请求主动回滚 |
 | GET | `/dhcp/leases` | dnsmasq 租约及静态保留关联 |
 | GET | `/docker/services` | Docker 网络、容器和 published ports |
+| GET | `/zones` | LAN/Docker/WAN 运行态成员、默认转发矩阵和 nftables 所有权 |
+| GET/POST | `/port-forwards` | 列出或创建显式 WAN 入站草稿；创建检查 If-Match |
+| PUT/DELETE | `/port-forwards/{id}` | 更新或删除端口转发草稿；检查 If-Match |
 | GET | `/audit?limit=50` | 按时间倒序查询最新审计记录，单次最多 100 条 |
 
 接口纳管请求示例：

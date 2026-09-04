@@ -59,6 +59,48 @@ func TestValidateAndPlanRejectsNonIPv4Resolvers(t *testing.T) {
 	assertDiagnostic(t, result, "invalid_upstream_dns")
 }
 
+func TestValidateAndPlanAddsExplicitPortForwardWarningAndStep(t *testing.T) {
+	settings := domain.DefaultNetworkSettings()
+	settings.LAN.PortInterfaceIDs = []string{"lan-1"}
+	config := domain.ConfigSnapshot{
+		Interfaces: []domain.ManagedInterface{
+			{ID: "wan-1", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}},
+			{ID: "lan-1", Purpose: domain.PurposeLANPort, IPv4: domain.IPv4Config{Method: domain.IPv4None}},
+		},
+		LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+		PortForwards: []domain.PortForward{{
+			ID: "forward-1", Name: "HTTPS", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP,
+			ExternalPort: 8443, TargetZone: domain.ZoneLAN, TargetIP: "10.10.1.50", TargetPort: 443,
+		}},
+	}
+	result := ValidateAndPlan(config)
+	if !result.Valid {
+		t.Fatalf("diagnostics = %#v", result.Diagnostics)
+	}
+	assertDiagnostic(t, result, "wan_port_exposure")
+	found := false
+	for _, step := range result.Steps {
+		if step.ID == "firewall.port-forward.forward-1" && step.Risk == "high" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("steps = %#v", result.Steps)
+	}
+}
+
+func TestValidateAndPlanRejectsDuplicateAndOutsideLANPortForwards(t *testing.T) {
+	settings := domain.DefaultNetworkSettings()
+	wan := domain.ManagedInterface{ID: "wan-1", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}}
+	forwards := []domain.PortForward{
+		{ID: "one", Name: "one", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8080, TargetZone: domain.ZoneLAN, TargetIP: "192.168.1.2", TargetPort: 80},
+		{ID: "two", Name: "two", WANInterfaceID: "wan-1", Protocol: domain.ProtocolTCP, ExternalPort: 8080, TargetZone: domain.ZoneDocker, TargetIP: "172.17.0.2", TargetPort: 80},
+	}
+	result := ValidateAndPlan(domain.ConfigSnapshot{Interfaces: []domain.ManagedInterface{wan}, LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding, PortForwards: forwards})
+	assertDiagnostic(t, result, "duplicate_port_forward")
+	assertDiagnostic(t, result, "port_forward_target_outside_lan")
+}
+
 func assertDiagnostic(t *testing.T, result Result, code string) {
 	t.Helper()
 	for _, diagnostic := range result.Diagnostics {

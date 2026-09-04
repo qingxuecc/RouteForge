@@ -1,4 +1,4 @@
-import type { ChangeSet, InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, SessionResponse, StatusResponse, ValidationResult } from './types'
+import type { ChangeSet, DockerInventory, InterfacesResponse, ManageRequest, NetworkSettings, NetworkSettingsResponse, PortForward, PortForwardRequest, PortForwardsResponse, SessionResponse, StatusResponse, ValidationResult, ZoneOverview } from './types'
 
 export class APIError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -36,6 +36,26 @@ export const api = {
   deleteSession: () => request<void>('/api/v1/session', { method: 'DELETE' }),
   status: () => request<StatusResponse>('/api/v1/status'),
   interfaces: () => request<InterfacesResponse>('/api/v1/interfaces'),
+  dockerServices: () => request<DockerInventory>('/api/v1/docker/services'),
+  zones: () => request<ZoneOverview>('/api/v1/zones'),
+  portForwards: () => request<PortForwardsResponse>('/api/v1/port-forwards'),
+  createPortForward: (generation: number, payload: PortForwardRequest) =>
+    request<{ generation: number; portForward: PortForward }>('/api/v1/port-forwards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(generation) },
+      body: JSON.stringify(payload),
+    }),
+  updatePortForward: (id: string, generation: number, payload: PortForwardRequest) =>
+    request<{ generation: number; portForward: PortForward }>(`/api/v1/port-forwards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(generation) },
+      body: JSON.stringify(payload),
+    }),
+  deletePortForward: (id: string, generation: number) =>
+    request<{ generation: number }>(`/api/v1/port-forwards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'If-Match': String(generation) },
+    }),
   manage: (observedID: string, generation: number, payload: ManageRequest) =>
     request(`/api/v1/interfaces/${encodeURIComponent(observedID)}/manage`, {
       method: 'POST',

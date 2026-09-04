@@ -1,6 +1,6 @@
 # RouteForge
 
-RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片及 M3 安全应用闭环，包括 ChangeSet、持久化快照、状态迁移、活跃互斥、真实 Linux 事务参与者、重启恢复、管理会话和结构化审计。
+RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片、M3 安全应用闭环，以及 M4 的 Docker 只读发现、Zone 默认策略、显式端口转发和隔离生命周期回归。
 
 接口纳管和网络设置仍只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。只有认证管理会话显式调用 ChangeSet `apply` 端点，才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl，并进入默认 60 秒确认窗口。确认仅能由发起应用的会话完成；会话中断、确认超时或主动回滚都会恢复持久化快照。
 
@@ -30,6 +30,14 @@ build/routeforge-linux-amd64.sha256
 首次打开 Web UI 时输入令牌文件中的值。服务只保存会话令牌和 CSRF 令牌的 SHA-256 摘要；Web UI 会在打开期间保活短期会话。`-session-ttl` 可调整失联判定，默认 20 秒。监听非回环地址时必须由 HTTPS 反向代理保护并传入 `-secure-cookies`，否则服务拒绝启动。
 
 守护进程可通过 `-confirmation-timeout` 和 `-rollback-check-interval` 调整确认窗口与超时检查周期；测试或非标准系统布局可通过 `-networkmanager-connections`、`-sysctl-drop-in`、`-dnsmasq-include` 和 `-temporary-directory` 覆盖后端路径。
+
+Docker 发现默认只读访问 `/var/run/docker.sock`，可通过 `-docker-socket` 和 `-docker-timeout` 覆盖。Docker 未安装或 socket 不可访问时，API 返回可观察的不可用状态，不会尝试启动或修改 Docker。应用 ChangeSet 时，当前发现到的 Docker bridge 会加入只读 Docker Zone：LAN→Docker 与 Docker→WAN 默认允许，WAN→Docker 和 Docker→LAN 默认拒绝；RouteForge 仍只替换自己的两张 nftables 表。
+
+PortForward 草稿显式声明 WAN UUID、TCP/UDP 外部端口、LAN/Docker 目标地址与端口。LAN 目标必须位于 LAN 客户端网段；Docker 目标必须对应 bridge 网络中已发布的容器端口。与 Docker 已占用的非 loopback 主机端口冲突会被拒绝。每条 WAN 暴露都会在 ChangeSet 中产生必须确认的高风险 warning，应用后仍受确认超时和自动回滚保护。
+
+生命周期保护不依赖轮询：默认拒绝绑定到配置 WAN 入站及外部→LAN 边界，因此 Docker 启停、新建或自定义命名 bridge 不会产生等待发现刷新的放行窗口；与 WAN/LAN 无关的未知接口流量仍保留宿主策略。Docker 目标消失会阻止新的应用，但不会阻止旧 ChangeSet 从持久化快照回滚。目标 IP 不会自动重绑，修改目标、删除转发或刷新成员仍通过 ChangeSet；已有 conntrack 连接按 established/related 策略处理。
+
+部署时应确保 Docker 的转发策略与路由器角色兼容。iptables 后端可由管理员配置 `ip-forward-no-drop`；RouteForge 不会自行修改 Docker 配置或全局 FORWARD 策略。其他防火墙中的 DROP 也不能被 RouteForge 的 ACCEPT 覆盖，详见 [Docker 防火墙文档](https://docs.docker.com/engine/network/packet-filtering-firewalls/)。
 
 ## 开发模式
 
@@ -63,6 +71,10 @@ npm run build
 - `GET /api/v1/status`
 - `GET /api/v1/config`
 - `GET /api/v1/interfaces`
+- `GET /api/v1/docker/services`（只读网络、容器和 published ports）
+- `GET /api/v1/zones`（LAN/Docker/WAN 成员、有效转发矩阵和 nftables 所有权边界）
+- `GET/POST /api/v1/port-forwards`（`POST` 需要 `If-Match`）
+- `PUT/DELETE /api/v1/port-forwards/{id}`（需要 `If-Match`）
 - `POST /api/v1/interfaces/{observedID}/manage`（需要 `If-Match`）
 - `POST /api/v1/interfaces/{id}/unmanage`（需要 `If-Match`）
 - `GET/PUT /api/v1/network/settings`（`PUT` 需要 `If-Match`）
@@ -84,4 +96,16 @@ npm run build
 ./scripts/test-m35-integration.sh
 ```
 
-脚本只在一次性 namespace 中创建 veth、独立 D-Bus/NetworkManager、nftables 和 dnsmasq 状态；覆盖应用失败、健康检查失败、进程重启后的超时回滚、回滚失败、NetworkManager keyfile 权限以及外部 nftables 表所有权。
+脚本只在一次性 namespace 中创建 veth、独立 D-Bus/NetworkManager、nftables 和 dnsmasq 状态；覆盖端口转发 DNAT 语法/应用、应用失败、健康检查失败、进程重启后的超时回滚、回滚失败、NetworkManager keyfile 权限以及外部 nftables 表所有权。
+
+## M4.4 Docker 生命周期与流量回归
+
+需要 Linux root namespace 权限（`sudo -n`）、Docker Engine 29+（含原生 nftables backend）、containerd/runc、nftables、iptables、iproute2、procps、util-linux 和 Go：
+
+```bash
+GO_BIN=/path/to/go ./scripts/test-m44-integration.sh
+```
+
+脚本先以当前用户编译静态探针和测试程序，再分别在独立 network/mount/PID namespace 中启动 iptables 与原生 nftables 两种后端的私有 dockerd。使用临时数据目录、独立 `/run`、本地导入的无外部依赖镜像；不访问宿主 Docker socket、不拉取镜像、不重启宿主 Docker，退出时清理测试资源。
+
+覆盖 TCP/UDP 的 LAN/容器出网、LAN 访问 published port、WAN 默认拒绝、Docker→LAN 拒绝、WAN→LAN/Docker 显式转发、未授权外部 DNAT、Docker 不可用时应用默认策略、daemon restart、网络删除/重建、失效目标拒绝、Docker 不可用时快照回滚，以及 RouteForge/Docker/外部表所有权。所有 RouteForge 写规则操作通过真实 ChangeSet 执行服务；该套件的 LAN/WAN 拓扑由 fixture 预先配置，完整 Linux 参与者回归仍运行 M3.5 脚本。

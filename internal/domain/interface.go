@@ -71,9 +71,10 @@ type InterfaceConfigRequest struct {
 }
 
 type ConfigSnapshot struct {
-	Generation int64              `json:"generation"`
-	Interfaces []ManagedInterface `json:"interfaces"`
-	LAN        LANConfig          `json:"lan"`
-	DHCP       DHCPConfig         `json:"dhcp"`
-	Forwarding IPv4Forwarding     `json:"forwarding"`
+	Generation   int64              `json:"generation"`
+	Interfaces   []ManagedInterface `json:"interfaces"`
+	LAN          LANConfig          `json:"lan"`
+	DHCP         DHCPConfig         `json:"dhcp"`
+	Forwarding   IPv4Forwarding     `json:"forwarding"`
+	PortForwards []PortForward      `json:"portForwards"`
 }

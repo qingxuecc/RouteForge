@@ -25,12 +25,13 @@ func (r *SQLiteRepository) Snapshot(ctx context.Context) (domain.ConfigSnapshot,
 		if err := tx.Order("display_name").Find(&records).Error; err != nil {
 			return err
 		}
+		portForwards, err := readPortForwards(tx)
+		if err != nil {
+			return err
+		}
 		result = domain.ConfigSnapshot{
-			Generation: generation,
-			LAN:        settings.LAN,
-			DHCP:       settings.DHCP,
-			Forwarding: settings.Forwarding,
-			Interfaces: make([]domain.ManagedInterface, 0, len(records)),
+			Generation: generation, LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+			Interfaces: make([]domain.ManagedInterface, 0, len(records)), PortForwards: portForwards,
 		}
 		for _, record := range records {
 			item, err := record.toDomain()

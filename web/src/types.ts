@@ -50,6 +50,87 @@ export interface SessionResponse {
   expiresAt: string
 }
 
+export interface DockerInventory {
+  available: boolean
+  diagnostic?: string
+  observedAt: string
+  engine: { version: string; apiVersion: string; os: string; arch: string }
+  networks: DockerNetwork[]
+  containers: DockerContainer[]
+  publishedPorts: DockerPublishedPort[]
+}
+
+export interface DockerNetwork {
+  id: string
+  name: string
+  driver: string
+  interfaceName?: string
+  scope: string
+  internal: boolean
+  attachable: boolean
+  ipv4Subnets: string[]
+  ipv4Gateways: string[]
+}
+
+export type ZoneID = 'lan' | 'docker' | 'wan'
+export type ZoneAction = 'accept' | 'drop'
+
+export interface ZoneOverview {
+  generation: number
+  dockerAvailable: boolean
+  dockerDiagnostic?: string
+  zones: {
+    id: ZoneID
+    name: string
+    inputPolicy: 'restricted' | 'host_default' | 'drop'
+    members: { kind: 'interface' | 'docker_network'; resourceId: string; name: string; interfaceName?: string; cidrs: string[] }[]
+  }[]
+  forwardPolicies: { source: ZoneID; destination: ZoneID; action: ZoneAction; reason: string }[]
+  ownership: { ownedTables: string[]; dockerMode: string; prohibitedOperations: string[] }
+}
+
+export interface DockerContainer {
+  id: string
+  names: string[]
+  image: string
+  state: string
+  status: string
+  networks: { networkId: string; name: string; ipv4Address?: string; ipv6Address?: string }[]
+}
+
+export interface DockerPublishedPort {
+  containerId: string
+  containerName: string
+  hostIp: string
+  hostPort: number
+  containerPort: number
+  protocol: string
+  exposure: 'all_interfaces' | 'loopback' | 'specific_address'
+}
+
+export type TransportProtocol = 'tcp' | 'udp'
+
+export interface PortForwardRequest {
+  name: string
+  wanInterfaceId: string
+  protocol: TransportProtocol
+  externalPort: number
+  targetZone: 'lan' | 'docker'
+  targetIp: string
+  targetPort: number
+}
+
+export interface PortForward extends PortForwardRequest {
+  id: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PortForwardsResponse {
+  generation: number
+  items: PortForward[]
+}
+
 export interface ManageRequest {
   displayName: string
   purpose: InterfacePurpose
