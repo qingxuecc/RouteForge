@@ -1,0 +1,9 @@
+case "$1" in
+  install|upgrade)
+    rf_no_downgrade "${2:-}" "$rf_package_version"
+    rf_stopped
+    # A fresh install over retained state is checked after unpack, using the
+    # newly installed binary. No daemon is started or migration run by dpkg.
+    if [ -x "$rf_binary" ]; then rf_inspect backup; fi
+    ;;
+esac

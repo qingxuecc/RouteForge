@@ -1,0 +1,4 @@
+# No secrets here. Bootstrap credentials are in /etc/routeforge/admin.token.
+# Non-loopback listeners require HTTPS reverse proxying and -secure-cookies.
+# Database/token/runtime paths are fixed by the packaged unit for safe upgrades.
+ROUTEFORGE_OPTIONS="-listen 127.0.0.1:8080"

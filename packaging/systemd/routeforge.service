@@ -1,0 +1,26 @@
+[Unit]
+Description=RouteForge network control plane
+After=network.target NetworkManager.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=-/etc/default/routeforge
+WorkingDirectory=/var/lib/routeforge
+StateDirectory=routeforge
+StateDirectoryMode=0700
+RuntimeDirectory=routeforge
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/routeforged $ROUTEFORGE_OPTIONS -database /var/lib/routeforge/routeforge.db -admin-token-file /etc/routeforge/admin.token -temporary-directory /run/routeforge
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=45s
+KillMode=mixed
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=true
+
+[Install]
+WantedBy=multi-user.target

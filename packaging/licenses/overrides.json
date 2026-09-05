@@ -1,0 +1,17 @@
+{
+  "go:github.com/golang/protobuf@v1.5.0": "BSD-3-Clause",
+  "go:github.com/google/gofuzz@v1.0.0": "Apache-2.0",
+  "go:github.com/jordanlewis/gcassert@v0.0.0-20250430164644-389ef753e22e": "MIT",
+  "go:github.com/klauspost/compress@v1.17.6": "MIT",
+  "go:github.com/kr/pretty@v0.3.1": "MIT",
+  "go:github.com/kr/text@v0.2.0": "MIT",
+  "go:github.com/rogpeppe/go-internal@v1.10.0": "BSD-3-Clause",
+  "go:github.com/stretchr/objx@v0.5.2": "MIT",
+  "go:github.com/xdg-go/pbkdf2@v1.0.0": "BSD-3-Clause",
+  "go:github.com/xdg-go/scram@v1.2.0": "BSD-3-Clause",
+  "go:github.com/xdg-go/stringprep@v1.0.4": "BSD-3-Clause",
+  "go:github.com/youmark/pkcs8@v0.0.0-20240726163527-a2c0da244d78": "MIT",
+  "go:golang.org/x/term@v0.40.0": "BSD-3-Clause",
+  "go:gopkg.in/check.v1@v1.0.0-20201130134442-10cb98267c6c": "BSD-2-Clause",
+  "go:rsc.io/pdf@v0.1.1": "BSD-3-Clause"
+}

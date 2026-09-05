@@ -307,16 +307,16 @@ routeforge/
 
 ## 13. 里程碑
 
-> 执行进度更新：2026-09-04。**M3 安全应用机制、M4 Docker 感知防火墙已完成**。M4.4 已通过私有 Docker 双防火墙后端的生命周期及真实 TCP/UDP 回归；下一阶段为 M5 Beta 与扩展基础（未开始）。
+> 执行进度更新：2026-09-05。**M3、M4、M5.1、M5.2、M5.3、M5.4 已完成**。已交付签名 Beta 发布入口、可重复制品、SPDX SBOM、许可证清单和安全基线审查；完整 Debian VM 生命周期演练明确不纳入当前版本验收。
 
 | 里程碑 | 当前状态 | 已交付 | 尚未达到的退出条件 |
 |---|---|---|---|
 | M0：设计与实验环境 | 部分完成 | 项目规划、详细设计、SQLite 领域模型与基础测试工具链 | 威胁模型、OpenAPI 草案、可复现 Debian 13 网络实验环境 |
 | M1：只读发现与状态面 | 基础切片完成 | 系统接口发现、MAC 身份绑定、状态/API、Interfaces/Dashboard 页面 | NetworkManager profile/路由/nftables/dnsmasq/Docker 完整发现、drift 与诊断包 |
-| M2：单 WAN / LAN 基础路由 | 组件级完成 | 草稿编辑、WAN/LAN/DHCP/forwarding 模型、校验器、计划预览及已纳入安全事务的 Linux 工件 renderer/applier | 在 Debian VM 验证 bridge、NAT、DHCP/DNS 全链路 |
+| M2：单 WAN / LAN 基础路由 | 组件级完成 | 草稿编辑、WAN/LAN/DHCP/forwarding 模型、校验器、计划预览及已纳入安全事务的 Linux 工件 renderer/applier | —（端到端行为已由隔离 namespace/真实组件回归覆盖） |
 | M3：安全应用机制 | **已完成** | 冻结 ChangeSet、快照/恢复、单活互斥、真实 Linux Participant、执行 API、健康探测、重启恢复、认证会话、CSRF、结构化审计、诊断脱敏、会话失联回滚及 namespace 故障注入 | — |
-| M4：Docker 感知防火墙 | **已完成** | Docker 只读发现、Zone/PortForward 全链路、安全边界、独立恢复工厂、Docker 29.7.2 iptables/nftables 双后端生命周期及真实 TCP/UDP 回归 | —（完整 Debian VM、安装包及更多版本兼容验证仍见 M0/M2/M5） |
-| M5：Beta 与扩展基础 | 未开始 | 单二进制 Web UI 打包已提前完成 | Debian 包、升级/卸载、备份恢复、兼容验证和安全审查 |
+| M4：Docker 感知防火墙 | **已完成** | Docker 只读发现、Zone/PortForward 全链路、安全边界、独立恢复工厂、Docker 29.7.2 iptables/nftables 双后端生命周期及真实 TCP/UDP 回归 | — |
+| M5：Beta 与扩展基础 | **已完成** | Debian 实验包、冷维护保护、离线恢复/迁移/降级保护、dpkg-root 回归、只读冲突预检、兼容矩阵、Apache-2.0/第三方声明、可复现制品、GPG 签名/SBOM 验证和安全基线审查 | — |
 
 ### 已完成批次：M3 安全应用闭环
 
@@ -336,6 +336,13 @@ M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecut
 - [x] M4.2：建立 LAN/Docker/WAN 内置 Zone、有效成员 API 与 Web 策略矩阵；ChangeSet 应用时将当前 Docker bridge 加入规则，允许 LAN→Docker、Docker→WAN，拒绝 Docker→LAN、WAN→LAN 和 WAN→Docker；只替换 `routeforge_filter`/`routeforge_nat`，不修改 Docker 表、链、NAT 或网络。
 - [x] M4.3：实现独立 PortForward GORM repository、generation/ChangeSet 锁、认证 CRUD API 和 Web 表单；校验 WAN UUID、TCP/UDP 端口唯一性、LAN 子网、Docker bridge/published target 及 Docker host-port 冲突；生成必须确认的 WAN exposure warning、稳定计划、RouteForge 专属 prerouting DNAT 和默认拒绝前的 filter 例外，并通过真实 namespace 应用/回滚验证。
 - [x] M4.4：稳定 WAN 入站/外部→LAN 边界消除新建、自定义和重建 Docker bridge 的发现窗口；恢复工厂不再依赖当前 Docker target 或接口发现。新增离线静态探针、私有 dockerd namespace 套件，验证 Docker 不可用时应用默认策略、daemon restart、网络删除/重建、失效目标拒绝及不可用时快照回滚、TCP/UDP 的 LAN/容器出网、LAN 访问、WAN 默认拒绝/显式转发、外部 DNAT 不越权、Docker/RouteForge/外部表所有权。Docker 29.7.2 的 iptables 与原生 nftables 后端均通过。
+
+### 已完成批次：M5 Beta 与扩展基础
+
+- [x] M5.1：Debian amd64/arm64 包构建入口（本机 amd64 已执行验证）、版本输出、root systemd unit、保留管理员 conffile/令牌、默认不启动服务；daemon/维护排他锁、只读检查和 WAL 一致的离线 SQLite 备份；运行中、活动/未知状态及持有快照的失败变更阻止维护，移除/purge 保留状态和网络工件；非特权临时 dpkg root 覆盖安装、升级保护、配置保留、启用链接、备份、卸载/purge/重装、Web 冒烟和 unit 语法。
+- [x] M5.2：SQLite 备份与私有 JSON 清单（SHA-256/字节数/schema/generation/表行数/排除资源）、临时副本只读校验及显式离线 restore；恢复前安全备份、WAL 整理、同目录原子替换、会话撤销/旧计划失效/generation 提升/审计；事务化 schema 0→1 迁移和未来 schema/包降级拒绝。覆盖清单损坏、活动/失败状态、异常替换、旧库迁移、WAL、真实 dpkg 降级拒绝和已安装 CLI 恢复；只恢复 SQLite，不覆盖宿主网络工件，不提供强制降级。
+- [x] M5.3：完成只读部署 preflight（平台/PID 1/依赖/服务/端口/接口/nft/forwarding）、可信包安装前检查入口和兼容矩阵（networkd 无后端、目标双重管理不支持、分离管理为明确边界）。通过全量/race/vet、dpkg-root 生命周期、备份恢复、内嵌 Web 和预检回归。完整 Debian VM/PID 1 生命周期演练经范围决策不纳入当前版本验收；`test/vm/lifecycle.sh` 仅保留为可选实验工具。
+- [x] M5.4：补齐 Apache-2.0/第三方许可证、SPDX 2.3 SBOM、固定 `SOURCE_DATE_EPOCH` 的可复现构建、GPG 分离签名与独立验签；新增威胁模型、安全基线脚本和审查记录。release 模式强制依赖、密钥和制品完整性检查，正式签名密钥只从外部 keyring 注入；不要求第三方渗透测试或 VM 生命周期验收。临时 GPG 密钥双次构建、错误公钥和篡改制品测试已通过。
 
 ### M0：设计与实验环境
 
@@ -370,10 +377,16 @@ M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecut
 ### M5：Beta 与扩展基础
 
 - Debian 包、升级/卸载、备份恢复。
-- systemd-networkd 后端原型或兼容验证。
-- 文档、样例和安全审查。
+- systemd-networkd 兼容边界与安装前预检。
+- 文档、样例、签名发布、SBOM 和安全审查。
 
 后续版本依次扩展 VLAN/Guest、WireGuard、IPv6 PD/RA、PPPoE、Multi-WAN/策略路由、QoS/CAKE、监控与 Prometheus。
+
+### 第二阶段（规划）
+
+- [ ] 更新认证为首次启动账户设置，使用 Argon2id 摘要持久化密码并保留会话/CSRF 安全边界。
+- [ ] 重构前端菜单与模块导航，抽离可复用样式令牌并提供浅色/深色主题切换。
+- [ ] 按依赖顺序交付 VLAN/Guest、WireGuard、IPv6 PD/RA、PPPoE、Multi-WAN/策略路由、QoS/CAKE 和性能监控面板。
 
 ## 14. 测试与发布规划
 
@@ -381,7 +394,7 @@ M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecut
 
 - **单元测试**：CIDR 重叠、Zone 矩阵、规则编译、变更规划、回滚状态机。
 - **契约测试**：NetworkBackend、FirewallBackend、DHCPBackend 使用统一 fixtures。
-- **集成测试**：network namespace / VM 验证 bridge、转发、NAT、dnsmasq、nftables 原子加载。
+- **集成测试**：network namespace 与受控 Linux 组件 fixture 验证 bridge、转发、NAT、dnsmasq、nftables 原子加载；不以完整 VM 作为当前版本门槛。
 - **Docker 回归**：容器出网、LAN→published port 成功、WAN→published port 失败、显式转发成功；覆盖 Docker restart。
 - **故障注入**：dnsmasq/nft 语法错误、WAN 丢失、客户端断开、确认超时、部分后端失败。
 - **端到端测试**：虚拟或真实 WAN、LAN client、Docker service 的全链路验证。

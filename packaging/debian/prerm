@@ -1,0 +1,16 @@
+# dpkg may retry a failed old-prerm with new-prerm failed-upgrade. Guard both.
+case "$1" in
+  upgrade) rf_no_downgrade "$rf_package_version" "$2" ;;
+  failed-upgrade) rf_no_downgrade "$2" "$3" ;;
+esac
+case "$1" in
+  upgrade|failed-upgrade|deconfigure)
+    rf_stopped
+    rf_inspect check
+    ;;
+  remove)
+    rf_stopped
+    rf_inspect backup
+    rf_disable
+    ;;
+esac

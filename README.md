@@ -2,6 +2,10 @@
 
 RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。目前完成了 M1/M2 的首个可运行切片、M3 安全应用闭环，以及 M4 的 Docker 只读发现、Zone 默认策略、显式端口转发和隔离生命周期回归。
 
+M5 已完成：M5.1、M5.2 提供 Debian 实验包、systemd unit、冷升级保护、带校验清单的离线备份恢复、版本化迁移和降级拒绝；M5.4 提供 Beta 发布所需的签名、SPDX SBOM、许可证和安全审查。
+
+M5.3 已完成只读安装前预检、兼容矩阵和部署边界说明；完整 Debian VM 生命周期演练不作为当前版本的验收要求。两阶段脚本仅保留为可选实验工具。
+
 接口纳管和网络设置仍只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。只有认证管理会话显式调用 ChangeSet `apply` 端点，才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl，并进入默认 60 秒确认窗口。确认仅能由发起应用的会话完成；会话中断、确认超时或主动回滚都会恢复持久化快照。
 
 后端使用 Gin 提供 HTTP API，数据访问统一通过 GORM；SQLite dialect 基于 `modernc.org/sqlite` 的纯 Go 实现，因此发布构建仍支持 `CGO_ENABLED=0` 和单二进制交叉编译。
@@ -41,6 +45,8 @@ PortForward 草稿显式声明 WAN UUID、TCP/UDP 外部端口、LAN/Docker 目�
 
 ## 开发模式
 
+守护进程与离线维护会对数据库路径持有排他锁，禁止同时运行多个进程操作同一状态库。`-database` 使用文件系统路径，不支持 SQLite URI/DSN。
+
 普通 `go run` 不嵌入生成文件，后端与 Vite 分开启动：
 
 ```bash
@@ -60,6 +66,28 @@ npm run dev
 ```bash
 npm run build
 ```
+
+## Debian 实验包与离线维护
+
+```bash
+VERSION=0.5.0~alpha3 ./scripts/build-deb.sh
+./scripts/test-m51-packaging.sh
+```
+
+包输出到 `build/routeforge_0.5.0~alpha3_amd64.deb`（支持设置 `GOARCH=arm64`）。包含内嵌 Web 二进制、systemd unit 和 dpkg conffile；默认不自动启动/enable。已有数据库在升级/卸载前检查并备份，运行中的 daemon、活动变更及未完成恢复会阻止维护；purge 不删除状态和备份，也不撤销网络配置。
+
+```bash
+routeforged -version
+sudo routeforged preflight -json
+sudo routeforged maintenance check
+sudo routeforged maintenance backup
+```
+
+M5.2 新增 `maintenance verify -backup <备份.db>` 和 `maintenance restore -backup <备份.db> -acknowledge-state-only`。恢复要求停机、可信备份及相邻 `.db.json` 清单，自动保留原库备份、注销旧会话并使旧待执行计划失效；只恢复 SQLite，不覆盖宿主网络。操作步骤与失败/降级边界见 [备份恢复指南](packaging/BACKUP_RESTORE.md)，安装和卸载见 [安装指南](packaging/INSTALL.md)。
+
+安装前可用 `sudo ./scripts/preflight-deb.sh <可信本机构架包.deb> -json` 解包并执行只读预检，不安装包、不启停服务、不改网。blocked 必须处理，warning 需人工复核；不自动接管 systemd-networkd 接口。详见 [预检与兼容矩阵](packaging/COMPATIBILITY.md)。VM 演练脚本不是当前版本的必需步骤。
+
+M5.4 Beta 发布入口为 `scripts/release.sh`，需要发布机外部注入的 GPG keyring、完整指纹、已安装的 `govulncheck` 以及可访问 npm registry 的高危审计；日常 `build.sh`/`build-deb.sh` 仍生成未签名开发产物。发布目录包含 SPDX 2.3 SBOM、manifest、SHA-256 文件、分离签名和公钥，接收方使用 `scripts/verify-release.sh` 验证后再安装。安全边界和审查证据见 [SECURITY.md](SECURITY.md)、[威胁模型](docs/THREAT_MODEL.md) 和 [M5.4 审查记录](docs/SECURITY_REVIEW.md)。
 
 ## 已提供的 API
 
@@ -87,6 +115,10 @@ npm run build
 - `GET /api/v1/audit?limit=50`（最新结构化审计事件）
 
 接口以 RouteForge UUID 和 MAC 地址绑定；Linux 接口名仅作运行态展示，因此即使 WAN 名称改变，也不会自动绑定到另一张网卡。
+
+## 许可证与安全
+
+项目采用 Apache-2.0，第三方依赖清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；发布 SBOM 和安全边界说明见 [SECURITY.md](SECURITY.md)。
 
 ## M3.5 隔离集成测试
 

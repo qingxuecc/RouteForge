@@ -18,6 +18,7 @@ import (
 	"routeforge/internal/daemon"
 	"routeforge/internal/discovery"
 	dockerdiscovery "routeforge/internal/discovery/docker"
+	"routeforge/internal/processlock"
 	"routeforge/internal/security"
 	"routeforge/internal/service"
 	"routeforge/internal/store"
@@ -25,6 +26,24 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "preflight" {
+		if err := runPreflight(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "maintenance" {
+		if err := runMaintenance(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "-version" {
+		fmt.Println("routeforged", version)
+		return
+	}
 	configuration := parseFlags()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	runtimeContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -43,6 +62,11 @@ func run(ctx context.Context, configuration config, logger *slog.Logger) error {
 	if !configuration.secureCookies && !isLocalListenAddress(configuration.listenAddress) {
 		return fmt.Errorf("refusing an insecure management session on non-loopback listen address %q; use HTTPS and -secure-cookies", configuration.listenAddress)
 	}
+	lock, err := processlock.Acquire(configuration.databasePath)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	database, err := store.OpenSQLite(configuration.databasePath)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)

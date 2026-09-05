@@ -1,0 +1,12 @@
+Package: routeforge
+Version: @VERSION@
+Architecture: @ARCH@
+Section: net
+Priority: optional
+Maintainer: RouteForge local build <root@localhost>
+Depends: systemd (>= 252), network-manager, nftables, dnsmasq, procps, iproute2
+Homepage: https://github.com/qingxuecc/RouteForge
+Description: Linux network control plane with an embedded web interface
+ Manages a single WAN/LAN IPv4 router through recoverable ChangeSets,
+ NetworkManager, nftables and dnsmasq, with read-only Docker discovery.
+ Local evaluation build; installation does not enable or start the service.

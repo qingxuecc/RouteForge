@@ -1,0 +1,12 @@
+case "$1" in
+  remove)
+    rf_reload
+    echo "State, backups and applied network configuration have been retained."
+    ;;
+  purge)
+    rm -f -- "$rf_root/etc/routeforge/admin.token"
+    if [ -d "$rf_root/etc/routeforge" ]; then rmdir -- "$rf_root/etc/routeforge" 2>/dev/null || true; fi
+    rf_reload
+    echo "State/backups and applied network configuration remain; purge does not change the network."
+    ;;
+esac

@@ -1,7 +1,10 @@
 .cache/
 routeforge.db
+routeforge.db.lock
 web/node_modules/
 web/dist/
 internal/webui/dist/
 build/
+release/
+scripts/__pycache__/
 *.bundle

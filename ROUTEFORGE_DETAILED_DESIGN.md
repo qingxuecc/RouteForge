@@ -297,13 +297,47 @@ MVP 使用权限不高于 `0600` 的本地管理员启动令牌文件。启动�
 
 ## 13. 测试与验收
 
+### M5.1 交付与维护边界
+
+Debian 构建入口 `scripts/build-deb.sh` 在普通内嵌 Web 构建之后装配二进制、systemd unit、conffile 和 maintainer scripts；共享片段在构建时写入各 script，安装时不执行任意 `/etc` shell 配置。默认只配置、不启动/重启/enable；管理员显式启动 root service，默认 loopback。unit 固定 state/token/runtime 路径，通过 `StateDirectory`、`UMask`、`NoNewPrivileges`、`PrivateTmp` 提供基础限制，保持网络后端必须的写能力。当前通过离线 unit 语法、dpkg-root 和自动化回归验证；完整 PID 1/VM 兼容性不属于当前版本验收范围。
+
+daemon 在打开 SQLite 前获取规范化路径上的排他文件锁，离线维护使用同一锁；锁文件不 unlink，防止其他进程锁住旧 inode。启动与维护只接受文件系统路径，拒绝 SQLite URI/DSN。`maintenance check` 和 `backup` 使用只读 GORM 连接，不调用 migration；quick_check、外键、schema、活动/未知状态、持有快照的失败变更未通过则拒绝维护。`VACUUM INTO` 将 committed WAL 合并到独立 0600 备份，文件和目录同步落盘，备份目录必须私有。
+
+包维护要求 daemon 已停机、没有待恢复变更；拒绝时不自动替用户确认、回滚、重启或改写状态。冷升级在数据库迁移前备份；配置/令牌保留，不并发启动服务。移除时离线清理 enablement 链接，保留数据库和宿主网络工件；purge 删除 conffile/生成令牌但仍保留状态/备份，避免隐式断网或不可恢复数据删除。M5.4 已补齐 Apache-2.0、第三方声明、SPDX 2.3 SBOM、可复现构建、GPG 分离签名/验签和安全审查；alpha 实验包仍未签名，Beta 必须经过 `scripts/release.sh` 门禁。维护方式及 Debian/SQLite 参考见 `packaging/INSTALL.md`。
+
+### M5.2 备份恢复与版本化迁移
+
+备份以 `.db` 和最后写入的 `.db.json` 组成完整集合。清单 format 1 记录 scope、时间、schema、generation、大小、SHA-256、八张应用表行数与排除资源；文件 0600、目录 0700。`verify` 在私有临时副本上进行摘要、元数据、SQLite/外键及恢复状态检查；拒绝无清单、未来格式/schema、符号链接、公开权限和任何 SQLite sidecar。摘要仅用于完整性，不承担签名或可信来源证明。
+
+`restore` 要求共享排他锁和 `-acknowledge-state-only`。源和目标必须都可维护；临时副本在目标目录边复制边计算摘要，迁移不触碰原库。恢复状态事务注销管理会话、使 validated 计划失效并清理其快照，保留终态历史，将 generation 设为源/目标最大值加一并写入 restore 审计。存在原库时先生成带清单的安全备份，再由 SQLite checkpoint WAL、切换 DELETE journal，关闭连接与同步文件，最终同目录原子替换和同步目录。替换前失败保留原逻辑状态，替换后目录同步失败单独报告持久性不确定；真实断电测试仍未完成。
+
+恢复只写数据库，不调用 NetworkManager/nftables/dnsmasq/sysctl/Docker/systemd，不替换 token 或 service config。数据库中的历史工件快照不会执行，启动不会重新应用历史期望配置；管理员重新登录后必须基于当前拓扑创建新 ChangeSet。恢复库与现网可能不一致，不声称全主机恢复。具体步骤与失败边界见 `packaging/BACKUP_RESTORE.md`。
+
+`store.Migrate` 将旧版无账本数据库作为 schema 0，通过有序迁移事务导入 schema 1；DDL/种子数据/user_version 原子提交，未来或负数版本在 DDL 前拒绝。包构建注入自身版本，在 preinst、old-prerm upgrade 与 new-prerm failed-upgrade 检查降级，避免 dpkg fallback 跳过保护。仅支持当前软件导入历史数据，不支持 schema 降级；无法追溯保证未实现检查的旧二进制/包或绕过机制的 root 操作。
+
+### M5.3 只读部署预检与兼容边界
+
+范围决策：当前版本不要求执行完整 Debian VM/PID 1 生命周期验收。以下 VM 入口仅作为未来或管理员自愿实验工具保留，不影响 M5.3 完成状态；M5.3 的交付标准是只读预检、兼容矩阵、边界说明及现有自动化回归。
+
+`internal/preflight` 将报告、平台/依赖、服务和网络探针分开；通过可注入 reader/runner 测试，只执行固定只读命令，每个命令有 3 秒超时，总体默认 30 秒。CLI 不需要 token、不打开数据库、不操作排他锁、不写服务或网络；输出结构化 pass/warning/blocked，无法观测时明确阻断，而不是假定无冲突。端口占用、其他 manager active 等不能证明目标重叠，只给人工复核 warning。目标接口所有权、完整 nft/iptables 规则、dnsmasq include 和 raw DHCP socket 仍是明确未覆盖项。
+
+`scripts/preflight-deb.sh` 对可信本机构架包做安装前只读检查，不执行 maintscripts。普通 Depends 在 fresh preinst 不能假定可用，因此不将完整预检嵌入 preinst，也不设置阻断启动恢复的 ExecStartPre。原有冷维护保护独立保留；预检不是 ChangeSet 应用授权。networkd 没有实际后端，同接口双重管理不支持，分离接口共存不声称已验证。
+
+`test/vm/lifecycle.sh`/`common.sh` 仅在 root、完整 VM、Debian 13/systemd PID 1 与私有显式授权标记全部满足时运行。该脚本是可选实验工具，不属于当前版本验收、默认回归或发布门禁；当前版本不要求执行完整 VM，M5.3 的完成依据是只读预检、兼容矩阵、隔离组件和 dpkg-root 回归。不应用 ChangeSet。
+
+### M5.4 签名发布与安全基线
+
+`scripts/release.sh` 固定版本、目标架构和 `SOURCE_DATE_EPOCH`，调用内嵌 Web 构建、Debian 装配、`generate-sbom.py` 和 `create-manifest.py`，最后用外部 GPG keyring 的完整指纹生成 ASCII-armored 分离签名、公钥和指纹文件。release 目录拒绝复用非空目录；`verify-release.sh` 在临时 keyring 中校验每个制品、manifest、SHA-256、SBOM、路径安全和指纹一致性。`license-check.sh` 以显式审计 override 收口 NOASSERTION；`security-check.sh` 将 Go/frontend/race/vet、漏洞审计、秘密扫描、许可证和 SBOM 完整性作为发布门禁。签名密钥、令牌、数据库内容不进入源码、日志、SBOM 或制品。
+
+### 测试矩阵
+
 | 层级 | 最小覆盖 |
 |---|---|
 | 单元 | CIDR 重叠、DHCP 范围、唯一 WAN、接口用途转换、端口冲突、状态机 |
 | 契约 | Network/Firewall/DHCP backend 对成功、校验失败、恢复的统一 fixture |
 | API | If-Match 冲突、鉴权、脱敏、ChangeSet 状态与 timeout 恢复 |
 | 前端 | 接口纳管、WAN DHCP/静态校验、identity mismatch、计划确认流程 |
-| 集成 VM/netns | bridge、DHCP、NAT、DNS、nft 原子加载、确认与自动回滚 |
+| 集成 namespace/受控 Linux 环境 | bridge、DHCP、NAT、DNS、nft 原子加载、确认与自动回滚 |
 | Docker 回归 | Docker 启停及端口变化后：LAN 可访问、WAN 默认拒绝、显式转发成功 |
 
 MVP 验收：管理员从发现列表选择任意物理网卡作为 WAN（不依赖固定 ifname），另选物理口加入 `br-lan`；经预览和确认后，LAN 客户端获取 DHCP 地址并访问 WAN，Docker 可出网，WAN 无法访问 LAN 或 Docker published port。将 WAN 网卡改名、移除或更换为 MAC 不同的设备时，系统必须进入需要处理状态且不自动改绑；未确认的破坏性变更在 60 秒内恢复。
@@ -315,4 +349,4 @@ MVP 验收：管理员从发现列表选择任意物理网卡作为 WAN（不依
 3. 实现草稿编辑、校验器与 planner，先以 dry-run 展示计划。
 4. 实现 NetworkManager bridge/WAN 和 sysctl，随后接入 nftables、dnsmasq。
 5. 实现快照、ChangeSet、确认倒计时和自动回滚。
-6. 接入 Docker 发现与 Zone 规则，完成 VM/Docker 端到端回归。
+6. 接入 Docker 发现与 Zone 规则，完成隔离环境/Docker 端到端回归。

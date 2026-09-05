@@ -9,6 +9,17 @@ output_dir="${OUTPUT_DIR:-$repo_root/build}"
 go_bin="${GO_BIN:-go}"
 npm_bin="${NPM_BIN:-npm}"
 stage_dir=""
+version="${VERSION:-dev}"
+source_date_epoch="${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct 2>/dev/null || date +%s)}"
+if [[ ! "$version" =~ ^[A-Za-z0-9.+~-]+$ ]]; then
+  echo "VERSION must contain only letters, digits, dots, +, ~ or -" >&2
+  exit 1
+fi
+if [[ ! "$source_date_epoch" =~ ^[0-9]+$ ]]; then
+  echo "SOURCE_DATE_EPOCH must be a non-negative integer" >&2
+  exit 1
+fi
+export SOURCE_DATE_EPOCH="$source_date_epoch"
 
 cleanup() {
   if [[ -d "$embed_dir" ]]; then
@@ -49,12 +60,12 @@ if [[ "$target_os" == "windows" ]]; then
 fi
 binary_path="$output_dir/$binary_name"
 
-(cd "$repo_root" && CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" "$go_bin" build -tags webui -trimpath -ldflags "${LDFLAGS:--s -w}" -o "$binary_path" ./cmd/routeforged)
+(cd "$repo_root" && CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" "$go_bin" build -tags webui -buildvcs=false -trimpath -ldflags "${LDFLAGS:--s -w} -buildid= -X main.version=$version" -o "$binary_path" ./cmd/routeforged)
 
 stage_dir="$(mktemp -d)"
 cp "$binary_path" "$stage_dir/$binary_name"
 archive_path="$output_dir/routeforge-$target_os-$target_arch.tar.gz"
-tar -czf "$archive_path" -C "$stage_dir" "$binary_name"
+tar --sort=name --mtime="@$source_date_epoch" --owner=0 --group=0 --numeric-owner -czf "$archive_path" -C "$stage_dir" "$binary_name"
 
 checksum_path="$output_dir/routeforge-$target_os-$target_arch.sha256"
 (cd "$output_dir" && sha256sum "$binary_name" "$(basename -- "$archive_path")" > "$checksum_path")

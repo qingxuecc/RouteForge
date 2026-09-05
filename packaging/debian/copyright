@@ -1,0 +1,17 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: RouteForge
+Source: https://github.com/qingxuecc/RouteForge
+
+Files: *
+Copyright: 2026 RouteForge contributors
+License: Apache-2.0
+ RouteForge is distributed under the Apache License, Version 2.0.
+ The complete license text is installed as /usr/share/doc/routeforge/LICENSE
+ and is also available at https://www.apache.org/licenses/LICENSE-2.0.
+
+Files: third-party dependencies
+Copyright: respective copyright holders
+License: see /usr/share/doc/routeforge/THIRD_PARTY_NOTICES.md
+ The complete machine-readable dependency inventory and license review are
+ shipped in the SPDX SBOM accompanying the release. See the upstream source
+ tree for each dependency's license text.

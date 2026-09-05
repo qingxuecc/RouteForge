@@ -1,10 +1,10 @@
 # RouteForge 项目交接文档
 
-> 交接时间：2026-09-04
-> 本次交付：M4.1–M4.4；前序基线为 `49a12bc feat: complete M3 secure apply workflow`
+> 交接时间：2026-09-05
+> 基线提交：`a3785c8 feat: complete M4 Docker-aware firewall and lifecycle regression`；工作区新增尚未提交的 M5.1、M5.2、M5.3 及 M5.4 开发切片
 > GitHub：`git@github.com:qingxuecc/RouteForge.git`
 > 当前分支：`master`
-> 当前执行位置：M3.1–M3.7、M4.1–M4.4 已完成；下一阶段为 `M5` Beta 与扩展基础（未开始）
+> 当前执行位置：M3、M4、M5.1、M5.2、M5.3、M5.4 已完成；VM 生命周期演练不纳入当前版本验收
 
 ## 1. 项目目标
 
@@ -31,7 +31,11 @@ RouteForge 是标准 Linux 网络组件的路由器控制平面。目标是在�
 | M4：生命周期与流量回归 | 已完成 | 稳定 WAN/LAN 安全边界、脱离运行态发现的恢复工厂；Docker 29.7.2 iptables/nftables 双后端真实 TCP/UDP 流量、重启、网络删除/重建及目标消失时回滚均通过 |
 | 单二进制打包 | 已实现 | `scripts/build.sh` 构建 Vue 并通过 Go embed 生成同时提供 SPA 与 API 的二进制及 tar.gz/checksum |
 | 后端框架优化 | 已实现 | HTTP 路由和中间件已迁移至 Gin；SQLite repository 已迁移至 GORM，并保留纯 Go/无 CGO 发布构建 |
-| 多角色 RBAC、Debian 包 | 未开始 | 保留在后续扩展/M5；MVP 固定 `admin` actor 已完成 |
+| M5.1：Debian 实验包 | 已完成基础交付 | `.deb`、systemd unit、冷升级维护检查/WAL 备份、单实例锁、配置/令牌保留、dpkg-root 生命周期与 Web 冒烟通过；完整 PID 1/VM 演练不属于当前版本验收 |
+| M5.2：备份恢复与迁移 | 已完成 | 私有清单/SHA-256 校验、离线恢复及安全备份、WAL 整理、旧会话/计划失效、版本化迁移、未来 schema/包降级拒绝；不恢复宿主网络 |
+| M5.3：部署与兼容 | 已完成 | 只读 preflight、包安装前检查入口、NetworkManager/networkd 兼容边界和兼容矩阵；VM guest 生命周期脚本保留为可选工具，不作为验收条件 |
+| M5.4 签名发布与安全审查 | 已完成 | `scripts/release.sh` 统一生成可复现二进制/tar/Deb、manifest、SPDX 2.3 SBOM、ASCII-armored 公钥和分离签名；`scripts/verify-release.sh` 独立验签，`scripts/security-check.sh` 执行质量与安全基线 |
+| 多角色 RBAC | 未开始 | 保留在第二阶段；当前仍为固定 `admin` actor |
 
 草稿 API 不会修改主机；认证会话显式调用 ChangeSet `apply` API 才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl。服务默认只允许 loopback 上的非 Secure cookie；非回环监听必须由 HTTPS 反向代理保护并启用 `-secure-cookies`。
 
@@ -50,6 +54,9 @@ internal/backend/           NetworkManager、nftables、dnsmasq、sysctl 适配
 internal/transaction/       通用快照/应用/健康/恢复协调器
 internal/daemon/            启动恢复与周期性确认超时调度
 internal/store/             GORM models、SQLite migration 与 repository
+internal/maintenance/       离线检查、备份清单、校验、恢复编排及恢复后状态处理
+internal/processlock/       daemon/维护共享的文件排他锁
+internal/preflight/         只读部署报告、平台/依赖/服务/网络探针
 internal/webui/             发布构建使用的 build-tag Go embed 入口
 scripts/                    单二进制发布构建脚本
 web/                         Vue 3 + TypeScript（Vite）管理界面
@@ -75,10 +82,15 @@ web/                         Vue 3 + TypeScript（Vite）管理界面
 - `scripts/test-m35-integration.sh`：创建一次性 user/network/mount namespace、veth、独立 D-Bus/NetworkManager 并运行 M3.5 测试。
 - `scripts/test-m44-integration.sh`、`test/integration/m44_*`：隔离私有 dockerd，按环境、流量、ChangeSet 和生命周期场景拆分双后端回归；`test/fixtures/netprobe` 提供离线静态探针镜像。
 - `scripts/build.sh`：构建 Vue、临时装载 embed 资源、编译单二进制并生成发布压缩包。
+- `scripts/build-deb.sh`、`packaging/`：Debian 包、共享 maintainer-script 片段、systemd unit、管理员 conffile 和安装/冷升级说明；实验包默认不启动或 enable。
+- `internal/processlock/`、`internal/maintenance/`：daemon 与维护排他锁；`database.go` 检查/备份，`manifest.go` 清单，`verify.go` 校验暂存副本，`restore.go` 编排，`restore_state.go` 迁移/会话撤销/审计，`files.go` 文件辅助；`cmd/routeforged/maintenance.go` 暴露离线子命令。
+- `internal/store/migration.go`、`migration_v1.go`：按 schema 账本调度事务迁移、拒绝未来版本；版本 0 导入旧表，版本 1 为当前结构。
+- `packaging/BACKUP_RESTORE.md`：完整恢复命令、备份范围、失败语义、旧包兼容限制和测试入口。
+- `scripts/test-m51-packaging.sh`、`test/packaging/`：非 root 临时 dpkg 根目录的生命周期/维护阻断/备份/配置保留/内嵌 Web/unit 语法测试，不操作宿主服务。
 
 ## 4. Linux 开发环境准备
 
-首发目标是 Debian 13 + NetworkManager。建议使用 VM 或专用测试机，切勿在承载远程管理链路的生产主机上直接试验。
+首发目标是 Debian 13 + NetworkManager。建议使用隔离测试环境或专用测试机，切勿在承载远程管理链路的生产主机上直接试验。
 
 ```bash
 git clone git@github.com:qingxuecc/RouteForge.git
@@ -94,7 +106,7 @@ npm ci
 npm run build
 ```
 
-运行开发服务（执行 API 已接入真实 Linux 后端，普通开发应只使用隔离 VM/namespace；不要在远程生产网络直接调用 `apply`）：
+运行开发服务（执行 API 已接入真实 Linux 后端，普通开发应只使用隔离 namespace/专用测试机；不要在远程生产网络直接调用 `apply`）：
 
 ```bash
 # 终端 1
@@ -153,12 +165,11 @@ Linux 上运行真实事务参与者需要：`NetworkManager`/`nmcli`、`nft`、
 5. 对当前 WAN、LAN bridge、API 监听地址的变更必须在快照完成后应用，并且支持远程确认超时回滚。
 6. 不要把 SSH 私钥、GitHub token、PPPoE 凭据、会话 token 写入仓库、SQLite 审计或日志。
 
-## 7. 推荐的下一步：M5 Beta 与扩展基础
+## 7. 推荐的下一步：第二阶段扩展
 
-M3 和 M4 已完成。下一阶段保持每一步可测试，优先处理：
+M3、M4、M5.1、M5.2、M5.3、M5.4 已完成。下一批保持每一步可测试，优先处理：
 
-1. Debian 包与 systemd 安装、升级、卸载流程，并在完整 Debian VM 中验证。
-2. 备份恢复、兼容性矩阵及安全审查；不要把 namespace 通过等同于完整系统交付验收。
+1. 进入第二阶段：首次账户认证、前端菜单/主题，以及 VLAN/Guest、WireGuard、IPv6 PD/RA、PPPoE、Multi-WAN/策略路由、QoS/CAKE 和性能面板；M5.4 的发布签名仍需 CI/发布机注入正式密钥。
 
 ## 8. 测试与已知限制
 
@@ -172,6 +183,8 @@ cd web && npm run build
 ./scripts/build.sh
 ./scripts/test-m35-integration.sh
 ./scripts/test-m44-integration.sh
+./scripts/test-m51-packaging.sh
+./scripts/build-deb.sh
 ```
 
 2026-09-04 已对 M4.3 内嵌 Web 二进制完成临时 SQLite/loopback 冒烟验证：页面及静态资源、登录、未认证拒绝、CSRF 拒绝、TCP/UDP 端口转发 CRUD、generation 冲突、重复端口拒绝、配置快照、WAN exposure warning 和审计事件。测试未对宿主机执行 ChangeSet apply；临时实例已停止，测试凭据和数据库已清理。nftables 集成验证包含 DNAT 本机目的地址限制，以及 filter 的 DNAT 状态/原始目的端口限制。
@@ -180,7 +193,19 @@ M4.4 已用 Docker 29.7.2 的 iptables、原生 nftables 两种后端完成真�
 
 已有单元测试覆盖接口纳管、静态 WAN DNS 持久化、规划器、Linux 参与者的快照/应用/检查/恢复与越权快照拒绝、ChangeSet 冻结/状态迁移/快照持久化、并发申请、客户端断开、确认截止、主动与周期超时回滚、会话绑定确认和失联回滚、认证/CSRF/cookie 刷新、审计 actor 与敏感信息脱敏、Docker Engine 响应映射/不可用降级/异常隔离、Zone 成员/默认矩阵、PortForward CRUD/generation/目标归属/端口冲突/计划风险、Docker bridge nft 渲染与注入防护、执行 API 错误映射、事务逆序恢复、SPA fallback/缓存/API 隔离。namespace 集成测试使用真实 NetworkManager、veth、nftables、namespaced sysctl 和 dnsmasq，覆盖显式 DNAT 语法/应用、应用失败、健康检查失败、RouteForge 进程重启、回滚失败、keyfile root/0600 及外部 Docker nft 表保持不变。M4.1 另已对本机 Docker Engine 29.7.2 完成真实只读冒烟验证。
 
-已完成隔离 Linux network namespace 集成验证，但尚未做完整 Debian VM/systemd/安装包验证；M3.5 以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in；M4.4 使用真实 Docker/firewall/流量但预配置 LAN/WAN fixture。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。Docker 共存需要管理员保持兼容的全局转发策略（iptables 部署可配置 `ip-forward-no-drop`）；RouteForge 不覆盖其他防火墙的 DROP。测试中观察到 Docker 29.7.2 原生 nftables 后端对同一容器端口配置两个 host-port 会报重复 masquerade 规则，因此未授权入口测试使用独立外部 DNAT 表；此 Docker 特性不在本次兼容承诺内。管理会话目前只有固定 `admin` actor，尚未提供多账户/RBAC、登录限流、内建 TLS 或 Unix socket；面向 LAN 部署必须使用 HTTPS 反向代理和 `-secure-cookies`。
+已完成隔离 Linux network namespace 集成验证和临时 dpkg-root/安装包回归；完整 Debian VM/systemd 生命周期不纳入当前版本验收。M3.5 以受控进程模拟 `systemctl restart`，并以 `sysctl -p` 等价执行隔离 drop-in；M4.4 使用真实 Docker/firewall/流量但预配置 LAN/WAN fixture。当前 `discovery.SystemDiscoverer` 仍只读取 Go 的系统接口列表，未读取 NetworkManager D-Bus/profile 所有权。Docker 共存需要管理员保持兼容的全局转发策略（iptables 部署可配置 `ip-forward-no-drop`）；RouteForge 不覆盖其他防火墙的 DROP。测试中观察到 Docker 29.7.2 原生 nftables 后端对同一容器端口配置两个 host-port 会报重复 masquerade 规则，因此未授权入口测试使用独立外部 DNAT 表；此 Docker 特性不在本次兼容承诺内。管理会话目前只有固定 `admin` actor，尚未提供多账户/RBAC、登录限流、内建 TLS 或 Unix socket；面向 LAN 部署必须使用 HTTPS 反向代理和 `-secure-cookies`。
+
+M5.3 开发切片默认本地实验包为 `0.5.0~alpha3`（M5.2 为 alpha2、M5.1 为 alpha1），可由 `VERSION` 覆盖；`routeforged -version` 无需启动 daemon。包状态固定于 `/var/lib/routeforge`，凭据为 `/etc/routeforge/admin.token`，启动选项为 `/etc/default/routeforge`。详情见 `packaging/INSTALL.md`。维护命令拒绝 SQLite URI/DSN；不要删除 `.lock` 来绕过守护进程锁，不要在包维护期间手工并发启动 daemon。卸载不撤销已应用的网络，purge 仍保留状态/备份。包装验证使用非 root dpkg `--root`（依赖由测试跳过），不是宿主安装或完整 systemd PID 1 验收；alpha 实验包未签名，不能视为生产发布；Beta 必须使用 `scripts/release.sh` 生成并先执行独立验签。
+
+M5.2 已覆盖 schema 0→1 保留旧数据、重复迁移、迁移失败回滚和未来 schema 拒绝；清单缺失/篡改/权限/符号链接/外键/活动恢复状态拒绝；新建与覆盖恢复、WAL 安全备份、会话撤销/validated 计划失效/generation 单调提升/审计；注入 rename 失败、取消、损坏目标及排他锁拒绝时保留原库。`scripts/test-m51-packaging.sh` 另覆盖真实 dpkg 降级拒绝、清单校验与已安装 CLI 恢复。恢复只替换 SQLite，不能自动对齐实际网络；旧 M5.1 无清单备份不直接接受，历史未实现检查的旧二进制/包无法追溯提供降级保证。尚未进行真实断电故障实验。
+
+M5.3 的 `routeforged preflight [-json] [-timeout 30s]` 不读 token/数据库、不写配置或服务，输出 pass/warning/blocked；错误或超时不能被当成无冲突。`scripts/preflight-deb.sh` 可在安装前执行可信包中的检查，不运行 maintscripts；不是自动 preinst 或 ExecStartPre 门禁，不阻断启动恢复。检查仅覆盖平台/PID 1/依赖/服务/接口状态/端口/nft 表/forwarding，未做完整规则与接口所有权证明。networkd 无执行后端，双重管理不支持，分离接口共存记录为兼容边界，不作为当前版本实测要求。见 `packaging/COMPATIBILITY.md`。VM 脚本仅为可选实验工具，不在宿主默认运行。
+
+本批已通过全量 Go 测试、race、带 packaging tag 的 vet，以及真实临时 dpkg-root 安装/升级/恢复/降级拒绝/只读预检回归。新测试覆盖预检固定只读命令集合、状态/缺依赖/读取失败/取消/端口解析、JSON/退出码/秘密不泄漏，以及可选脚本的语法和普通宿主拒绝。VM 生命周期不属于当前版本验证项。
+
+已构建并校验 `build/routeforge_0.5.0~alpha3_amd64.deb`；安装前解包预检在当前受限环境正确返回 blocked（PID 1 不是 systemd、服务管理器/netlink 无权限），未安装宿主包或写网络。特别覆盖 ss 在 netlink 权限错误时退出 0 的情况，不能误报没有监听冲突。
+
+M5.3 已按当前范围完成。完整 Debian VM/systemd 生命周期不纳入当前版本验收；VM 脚本仅保留为可选实验工具，不是待办项、默认回归项或发布门禁。
 
 ## 9. Git 与密钥说明
 

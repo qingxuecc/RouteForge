@@ -1,0 +1,17 @@
+case "$1" in
+  configure)
+    rf_stopped
+    for rf_dir in "$rf_root/etc/routeforge" "$rf_state"; do
+      if [ -L "$rf_dir" ]; then echo "Refusing symlink directory: $rf_dir" >&2; exit 1; fi
+      install -d -m 0700 "$rf_dir"
+    done
+    rf_inspect backup
+    "$rf_binary" maintenance init-token -token-file "$rf_root/etc/routeforge/admin.token"
+    rf_reload
+    echo "RouteForge installed but not started. Review /usr/share/doc/routeforge/INSTALL.md."
+    ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    # Do not restart a network controller implicitly during dpkg error recovery.
+    rf_reload
+    ;;
+esac
