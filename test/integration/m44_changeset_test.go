@@ -22,7 +22,7 @@ import (
 
 // The fixture owns preconfigured LAN/WAN links; only the real firewall
 // participant is exercised here. Full Linux participant recovery is covered by
-// M3.5. Every RouteForge rule change still traverses the production coordinator.
+// Every RouteForge rule change still traverses the production coordinator.
 type m44FirewallFactory struct {
 	docker *service.DockerService
 	root   string

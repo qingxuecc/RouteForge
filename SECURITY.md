@@ -25,10 +25,21 @@ resources.
 
 The management API should remain on loopback or a protected management LAN.
 Non-loopback deployment requires HTTPS and secure cookies. Passwords are
-stored only as Argon2id hashes when the account-based authentication phase is
-enabled; recoverable network credentials must use the separately managed
-root-only secret store. Logs, backups, SBOMs, and release manifests must not
-contain plaintext credentials or private signing keys.
+stored only as Argon2id PHC hashes. First-time setup is restricted to explicitly
+trusted source CIDRs, and forwarded addresses are accepted only from trusted
+proxies. Sessions have both idle and absolute expiry, login failures are rate
+limited, and password changes revoke all sessions. Recoverable network
+credentials use the separately managed root-only XChaCha20-Poly1305 secret
+store. Logs, backups, SBOMs, and release manifests must not contain plaintext
+credentials or private signing keys.
+
+The network secret master key at `/etc/routeforge/secret.key` must be mode
+`0600`, backed up separately, and restored only to the same administrative
+trust domain. RouteForge database backups contain encrypted network secrets and
+record the required key identifier, but never contain the master key itself.
+Offline rotation writes a separate exclusive key file before atomically
+re-encrypting all WireGuard and PPPoE rows; operators must retain the old key
+until the new-key backup has been verified.
 
 ## Release security
 

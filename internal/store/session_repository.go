@@ -11,28 +11,26 @@ import (
 )
 
 type managementSessionRecord struct {
-	ID         string `gorm:"column:id;primaryKey"`
-	TokenHash  string `gorm:"column:token_hash;not null;unique"`
-	CSRFHash   string `gorm:"column:csrf_hash;not null"`
-	Actor      string `gorm:"column:actor;not null"`
-	Source     string `gorm:"column:source;not null"`
-	CreatedAt  string `gorm:"column:created_at;not null"`
-	LastSeenAt string `gorm:"column:last_seen_at;not null"`
-	ExpiresAt  string `gorm:"column:expires_at;not null"`
+	ID                string `gorm:"column:id;primaryKey"`
+	AccountID         int    `gorm:"column:account_id;not null"`
+	TokenHash         string `gorm:"column:token_hash;not null;unique"`
+	CSRFHash          string `gorm:"column:csrf_hash;not null"`
+	Actor             string `gorm:"column:actor;not null"`
+	Source            string `gorm:"column:source;not null"`
+	CreatedAt         string `gorm:"column:created_at;not null"`
+	LastSeenAt        string `gorm:"column:last_seen_at;not null"`
+	ExpiresAt         string `gorm:"column:expires_at;not null"`
+	AbsoluteExpiresAt string `gorm:"column:absolute_expires_at;not null"`
 }
 
 func (managementSessionRecord) TableName() string { return "management_sessions" }
 
 func (r *SQLiteRepository) CreateManagementSession(ctx context.Context, session domain.ManagementSession) error {
 	return r.db.WithContext(ctx).Create(&managementSessionRecord{
-		ID:         session.ID,
-		TokenHash:  session.TokenHash,
-		CSRFHash:   session.CSRFHash,
-		Actor:      session.Actor,
-		Source:     session.Source,
-		CreatedAt:  session.CreatedAt.UTC().Format(time.RFC3339Nano),
-		LastSeenAt: session.LastSeenAt.UTC().Format(time.RFC3339Nano),
-		ExpiresAt:  session.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		ID: session.ID, AccountID: session.AccountID, TokenHash: session.TokenHash, CSRFHash: session.CSRFHash,
+		Actor: session.Actor, Source: session.Source, CreatedAt: session.CreatedAt.UTC().Format(time.RFC3339Nano),
+		LastSeenAt: session.LastSeenAt.UTC().Format(time.RFC3339Nano), ExpiresAt: session.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		AbsoluteExpiresAt: session.AbsoluteExpiresAt.UTC().Format(time.RFC3339Nano),
 	}).Error
 }
 
@@ -62,8 +60,11 @@ func (r *SQLiteRepository) RefreshManagementSession(ctx context.Context, id stri
 		if err != nil {
 			return err
 		}
-		if !session.ExpiresAt.After(now.UTC()) {
+		if !session.ExpiresAt.After(now.UTC()) || !session.AbsoluteExpiresAt.After(now.UTC()) {
 			return ErrNotFound
+		}
+		if expiresAt.After(session.AbsoluteExpiresAt) {
+			expiresAt = session.AbsoluteExpiresAt
 		}
 		if err := tx.Model(&managementSessionRecord{}).Where("id = ?", id).Updates(map[string]any{
 			"last_seen_at": now.UTC().Format(time.RFC3339Nano),
@@ -96,7 +97,7 @@ func (r *SQLiteRepository) ManagementSessionActive(ctx context.Context, id strin
 	if err != nil {
 		return false, err
 	}
-	return session.ExpiresAt.After(now.UTC()), nil
+	return session.ExpiresAt.After(now.UTC()) && session.AbsoluteExpiresAt.After(now.UTC()), nil
 }
 
 func (r managementSessionRecord) toDomain() (domain.ManagementSession, error) {
@@ -112,14 +113,11 @@ func (r managementSessionRecord) toDomain() (domain.ManagementSession, error) {
 	if err != nil {
 		return domain.ManagementSession{}, err
 	}
-	return domain.ManagementSession{
-		ID:         r.ID,
-		TokenHash:  r.TokenHash,
-		CSRFHash:   r.CSRFHash,
-		Actor:      r.Actor,
-		Source:     r.Source,
-		CreatedAt:  createdAt,
-		LastSeenAt: lastSeenAt,
-		ExpiresAt:  expiresAt,
-	}, nil
+	absoluteExpiresAt, err := parseTime(r.AbsoluteExpiresAt)
+	if err != nil {
+		return domain.ManagementSession{}, err
+	}
+	return domain.ManagementSession{ID: r.ID, AccountID: r.AccountID, TokenHash: r.TokenHash, CSRFHash: r.CSRFHash,
+		Actor: r.Actor, Source: r.Source, CreatedAt: createdAt, LastSeenAt: lastSeenAt,
+		ExpiresAt: expiresAt, AbsoluteExpiresAt: absoluteExpiresAt}, nil
 }

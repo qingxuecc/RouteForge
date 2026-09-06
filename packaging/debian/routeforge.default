@@ -1,4 +1,5 @@
-# No secrets here. Bootstrap credentials are in /etc/routeforge/admin.token.
-# Non-loopback listeners require HTTPS reverse proxying and -secure-cookies.
-# Database/token/runtime paths are fixed by the packaged unit for safe upgrades.
+# No secrets belong in this file. The administrator is created in the Web UI.
+# Recoverable network secrets use /etc/routeforge/secret.key (0600) by default.
+# Non-loopback listeners require HTTPS, -secure-cookies, and explicit trusted CIDRs.
+# Database/runtime paths are fixed by the packaged unit for safe upgrades.
 ROUTEFORGE_OPTIONS="-listen 127.0.0.1:8080"

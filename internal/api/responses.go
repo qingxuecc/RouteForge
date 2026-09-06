@@ -44,6 +44,8 @@ func (s *Server) writeServiceError(c *gin.Context, err error) {
 		writeError(c, http.StatusForbidden, "session_mismatch", "the changeset belongs to another management session")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "the requested resource was not found")
+	case errors.Is(err, store.ErrDefaultSegment):
+		writeError(c, http.StatusConflict, "default_segment", "the default LAN segment cannot be deleted or converted")
 	default:
 		writeError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	}

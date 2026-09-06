@@ -29,9 +29,41 @@ func (r *SQLiteRepository) Snapshot(ctx context.Context) (domain.ConfigSnapshot,
 		if err != nil {
 			return err
 		}
+		trafficRules, err := readTrafficRules(tx)
+		if err != nil {
+			return err
+		}
+		segments, err := readNetworkSegments(tx)
+		if err != nil {
+			return err
+		}
+		wireGuardTunnels, err := readWireGuardTunnels(tx)
+		if err != nil {
+			return err
+		}
+		ipv6, err := readIPv6Config(tx)
+		if err != nil {
+			return err
+		}
+		uplinks, err := readUplinks(tx)
+		if err != nil {
+			return err
+		}
+		wanGroups, err := readWANGroups(tx)
+		if err != nil {
+			return err
+		}
+		routingPolicies, err := readRoutingPolicies(tx)
+		if err != nil {
+			return err
+		}
+		qosPolicies, err := readQoSPolicies(tx)
+		if err != nil {
+			return err
+		}
 		result = domain.ConfigSnapshot{
 			Generation: generation, LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
-			Interfaces: make([]domain.ManagedInterface, 0, len(records)), PortForwards: portForwards,
+			Interfaces: make([]domain.ManagedInterface, 0, len(records)), PortForwards: portForwards, TrafficRules: trafficRules, Segments: segments, WireGuardTunnels: wireGuardTunnels, IPv6: ipv6, Uplinks: uplinks, WANGroups: wanGroups, RoutingPolicies: routingPolicies, QoSPolicies: qosPolicies,
 		}
 		for _, record := range records {
 			item, err := record.toDomain()
@@ -69,6 +101,9 @@ func (r *SQLiteRepository) UpdateNetworkSettings(ctx context.Context, expectedGe
 		if update.RowsAffected != 1 {
 			return ErrNotFound
 		}
+		if err := upsertNetworkSegment(tx, defaultLANSegment(settings)); err != nil {
+			return err
+		}
 		return tx.Model(&configStateRecord{}).Where("id = ?", 1).Update("generation", next).Error
 	})
 	return next, err
@@ -86,15 +121,6 @@ func (r *SQLiteRepository) Create(ctx context.Context, expectedGeneration int64,
 		}
 		if err := requireNoActiveChangeSet(tx); err != nil {
 			return err
-		}
-		if item.Purpose == domain.PurposeWAN {
-			var count int64
-			if err := tx.Model(&managedInterfaceRecord{}).Where("purpose = ?", domain.PurposeWAN).Count(&count).Error; err != nil {
-				return err
-			}
-			if count > 0 {
-				return fmt.Errorf("a WAN interface is already configured")
-			}
 		}
 		if err := tx.Create(&record).Error; err != nil {
 			return err

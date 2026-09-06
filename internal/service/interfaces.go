@@ -50,7 +50,7 @@ func (s *InterfaceService) List(ctx context.Context) (domain.ConfigSnapshot, []d
 	for _, item := range observed {
 		view := domain.InterfaceView{ObservedInterface: item, BindingState: "unmanaged", AllowedActions: []string{"manage"}}
 		if item.IsLoopback || item.MAC == "" {
-			view.AllowedActions = nil
+			view.AllowedActions = []string{}
 		}
 		if managed, exists := byMAC[strings.ToLower(item.MAC)]; exists {
 			view.Managed = &managed
@@ -103,6 +103,25 @@ func (s *InterfaceService) Unmanage(ctx context.Context, expectedGeneration int6
 	defer func() {
 		recordConfigAudit(s.audit, ctx, "interface.unmanage", "interface", id, expectedGeneration, generation, resultErr)
 	}()
+	snapshot, err := s.repository.Snapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if snapshot.Generation != expectedGeneration {
+		return 0, store.ErrGenerationConflict
+	}
+	for _, segment := range snapshot.Segments {
+		for _, attachment := range segment.Attachments {
+			if attachment.InterfaceID == id {
+				return 0, fmt.Errorf("interface is attached to network segment %s", segment.ID)
+			}
+		}
+	}
+	for _, uplink := range snapshot.Uplinks {
+		if uplink.InterfaceID == id {
+			return 0, fmt.Errorf("interface is used by uplink %s", uplink.ID)
+		}
+	}
 	return s.repository.Delete(ctx, expectedGeneration, id)
 }
 
@@ -129,8 +148,8 @@ func validateRequest(request domain.InterfaceConfigRequest) error {
 			return fmt.Errorf("static WAN requires an IPv4 gateway")
 		}
 	}
-	if request.Purpose == domain.PurposeLANPort && request.IPv4.Method != domain.IPv4None {
-		return fmt.Errorf("a LAN bridge port must not have an IPv4 configuration")
+	if (request.Purpose == domain.PurposeLANPort || request.Purpose == domain.PurposeSegmentPort) && request.IPv4.Method != domain.IPv4None {
+		return fmt.Errorf("a network segment port must not have an IPv4 configuration")
 	}
 	if request.Purpose != domain.PurposeWAN && request.DefaultRoute {
 		return fmt.Errorf("only a WAN interface can provide the default route")

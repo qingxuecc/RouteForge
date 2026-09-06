@@ -16,7 +16,7 @@ require_disposable_vm() {
   local marker=/etc/routeforge-m53-disposable
   [[ -f "$marker" && ! -L "$marker" ]] || die "Missing explicit disposable-VM consent marker."
   [[ "$(stat -c '%u:%a' "$marker")" == 0:600 ]] || die "Consent marker must be root-owned mode 0600."
-  [[ "$(cat "$marker")" == 'RouteForge M5.3 disposable VM; allow package install, service lifecycle and purge.' ]] || die "Invalid disposable-VM consent marker."
+  [[ "$(cat "$marker")" == 'RouteForge disposable VM; allow package install, service lifecycle and purge.' ]] || die "Invalid disposable-VM consent marker."
   grep -Eq '^ID=("debian"|debian)$' /etc/os-release || die "Debian is required."
   grep -Eq '^VERSION_ID=("13"|13)$' /etc/os-release || die "Debian 13 is required."
   for tool in dpkg dpkg-deb systemctl curl sha256sum timeout; do command -v "$tool" >/dev/null || die "Missing $tool"; done

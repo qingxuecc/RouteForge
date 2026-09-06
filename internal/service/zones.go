@@ -37,9 +37,20 @@ func (s *ZoneService) List(ctx context.Context) (domain.ZoneOverview, error) {
 
 func buildZoneOverview(config domain.ConfigSnapshot, interfaces []domain.InterfaceView, inventory domain.DockerInventory) domain.ZoneOverview {
 	observedNames := observedInterfaceNames(interfaces)
-	lan := domain.Zone{ID: domain.ZoneLAN, Name: "LAN", InputPolicy: domain.ZoneInputRestricted, Members: []domain.ZoneMember{{
-		Kind: domain.ZoneMemberInterface, ResourceID: config.LAN.BridgeName, Name: "LAN bridge", InterfaceName: config.LAN.BridgeName, CIDRs: nonEmptyStrings(config.LAN.CIDR),
-	}}}
+	lan := domain.Zone{ID: domain.ZoneLAN, Name: "LAN", InputPolicy: domain.ZoneInputRestricted, Members: []domain.ZoneMember{}}
+	guest := domain.Zone{ID: domain.ZoneGuest, Name: "Guest", InputPolicy: domain.ZoneInputRestricted, Members: []domain.ZoneMember{}}
+	if len(config.Segments) == 0 {
+		lan.Members = append(lan.Members, segmentZoneMember(domain.NetworkSegment{ID: "lan", Name: "LAN", BridgeName: config.LAN.BridgeName, IPv4CIDR: config.LAN.CIDR}))
+	} else {
+		for _, segment := range config.Segments {
+			member := segmentZoneMember(segment)
+			if segment.Kind == domain.SegmentGuest {
+				guest.Members = append(guest.Members, member)
+			} else {
+				lan.Members = append(lan.Members, member)
+			}
+		}
+	}
 	wan := domain.Zone{ID: domain.ZoneWAN, Name: "WAN", InputPolicy: domain.ZoneInputDrop, Members: []domain.ZoneMember{}}
 	for _, item := range config.Interfaces {
 		if item.Purpose != domain.PurposeWAN {
@@ -64,7 +75,14 @@ func buildZoneOverview(config domain.ConfigSnapshot, interfaces []domain.Interfa
 	}
 	return domain.ZoneOverview{
 		Generation: config.Generation, DockerAvailable: inventory.Available, DockerDiagnostic: inventory.Diagnostic,
-		Zones: []domain.Zone{lan, dockerZone, wan}, ForwardPolicies: domain.DefaultZoneForwardPolicies(), Ownership: domain.DefaultFirewallOwnership(),
+		Zones: []domain.Zone{lan, guest, dockerZone, wan}, ForwardPolicies: domain.DefaultZoneForwardPolicies(), Ownership: domain.DefaultFirewallOwnership(),
+	}
+}
+
+func segmentZoneMember(segment domain.NetworkSegment) domain.ZoneMember {
+	return domain.ZoneMember{
+		Kind: domain.ZoneMemberInterface, ResourceID: segment.ID, Name: segment.Name,
+		InterfaceName: segment.BridgeName, CIDRs: nonEmptyStrings(segment.IPv4CIDR),
 	}
 }
 

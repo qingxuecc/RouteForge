@@ -22,6 +22,67 @@ type networkSettingsRecord struct {
 
 func (networkSettingsRecord) TableName() string { return "network_settings" }
 
+type networkSegmentRecord struct {
+	ID         string `gorm:"column:id;primaryKey"`
+	Kind       string `gorm:"column:kind;not null"`
+	BridgeName string `gorm:"column:bridge_name;not null;unique"`
+	Content    string `gorm:"column:content;not null"`
+}
+
+func (networkSegmentRecord) TableName() string { return "network_segments" }
+
+type wireGuardTunnelRecord struct {
+	ID               string `gorm:"column:id;primaryKey"`
+	InterfaceName    string `gorm:"column:interface_name;not null;unique"`
+	ListenPort       uint16 `gorm:"column:listen_port;not null;unique"`
+	Content          string `gorm:"column:content;not null"`
+	SecretKeyID      string `gorm:"column:secret_key_id;not null"`
+	SecretCiphertext []byte `gorm:"column:secret_ciphertext;not null"`
+}
+
+func (wireGuardTunnelRecord) TableName() string { return "wireguard_tunnels" }
+
+type ipv6ConfigRecord struct {
+	ID      int    `gorm:"column:id;primaryKey"`
+	Content string `gorm:"column:content;not null"`
+}
+
+func (ipv6ConfigRecord) TableName() string { return "network_ipv6" }
+
+type uplinkRecord struct {
+	ID               string `gorm:"column:id;primaryKey"`
+	Type             string `gorm:"column:type;not null"`
+	InterfaceID      string `gorm:"column:interface_id;not null"`
+	Content          string `gorm:"column:content;not null"`
+	SecretKeyID      string `gorm:"column:secret_key_id;not null"`
+	SecretCiphertext []byte `gorm:"column:secret_ciphertext;not null"`
+}
+
+func (uplinkRecord) TableName() string { return "uplinks" }
+
+type wanGroupRecord struct {
+	ID      string `gorm:"column:id;primaryKey"`
+	Content string `gorm:"column:content;not null"`
+}
+
+func (wanGroupRecord) TableName() string { return "wan_groups" }
+
+type routingPolicyRecord struct {
+	ID       string `gorm:"column:id;primaryKey"`
+	Priority int    `gorm:"column:priority;not null;unique"`
+	Content  string `gorm:"column:content;not null"`
+}
+
+func (routingPolicyRecord) TableName() string { return "routing_policies" }
+
+type qosPolicyRecord struct {
+	ID       string `gorm:"column:id;primaryKey"`
+	UplinkID string `gorm:"column:uplink_id;not null;unique"`
+	Content  string `gorm:"column:content;not null"`
+}
+
+func (qosPolicyRecord) TableName() string { return "qos_policies" }
+
 type managedInterfaceRecord struct {
 	ID            string `gorm:"column:id;primaryKey"`
 	DisplayName   string `gorm:"column:display_name;not null"`
@@ -53,6 +114,14 @@ type portForwardRecord struct {
 }
 
 func (portForwardRecord) TableName() string { return "port_forwards" }
+
+type trafficRuleRecord struct {
+	ID       string `gorm:"column:id;primaryKey"`
+	Priority int    `gorm:"column:priority;not null"`
+	Content  string `gorm:"column:content;not null"`
+}
+
+func (trafficRuleRecord) TableName() string { return "traffic_rules" }
 
 func portForwardRecordFromDomain(item domain.PortForward) portForwardRecord {
 	return portForwardRecord{

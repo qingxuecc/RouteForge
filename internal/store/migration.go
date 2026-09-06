@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion = 1
+const CurrentSchemaVersion = 9
 
 var ErrUnsupportedSchema = errors.New("unsupported database schema; database downgrade is not supported")
 
@@ -27,7 +27,7 @@ func SchemaVersion(db *gorm.DB) (int, error) {
 // Migrate advances an ordered schema ledger atomically, including its version.
 // Unknown future versions are refused before executing any DDL or seed writes.
 func (r *SQLiteRepository) Migrate(ctx context.Context) error {
-	migrations := []func(*gorm.DB) error{migrateV1}
+	migrations := []func(*gorm.DB) error{migrateV1, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		version, err := SchemaVersion(tx)
 		if err != nil {

@@ -137,3 +137,24 @@ func TestRenderProtectsManagedBoundariesWithoutDockerDiscovery(t *testing.T) {
 		t.Fatal("unmanaged-to-unmanaged traffic must retain host policy")
 	}
 }
+
+func TestRenderPlacesTrafficRulesBeforeDefaultZonePolicy(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "wan0",
+		TrafficRules: []domain.TrafficRule{
+			{ID: "block-web", Name: "Block web", Enabled: true, Priority: 10, Family: domain.TrafficFamilyIPv4, Protocol: domain.TrafficProtocolTCP, SourceZone: domain.ZoneLAN, DestinationZone: domain.ZoneWAN, DestinationPort: 443, Action: domain.TrafficActionDrop},
+			{ID: "allow-admin", Name: "Allow admin", Enabled: true, Priority: 20, Family: domain.TrafficFamilyIPv4, Protocol: domain.TrafficProtocolTCP, SourceZone: domain.ZoneWAN, SourceCIDR: "192.0.2.0/24", DestinationZone: domain.ZoneDevice, DestinationPort: 8443, Action: domain.TrafficActionAccept},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := `iifname "br-lan" oifname "wan0" meta nfproto ipv4 tcp dport 443 drop comment "routeforge:traffic-rule:block-web"`
+	allow := `iifname "wan0" meta nfproto ipv4 ip saddr 192.0.2.0/24 tcp dport 8443 accept comment "routeforge:traffic-rule:allow-admin"`
+	if !strings.Contains(rules, block) || !strings.Contains(rules, allow) {
+		t.Fatalf("custom traffic rules are missing:\n%s", rules)
+	}
+	if strings.Index(rules, block) > strings.Index(rules, `routeforge:zone-lan-wan`) || strings.Index(rules, allow) > strings.Index(rules, `routeforge:zone-wan-input-deny`) {
+		t.Fatalf("custom traffic rules must precede default policy:\n%s", rules)
+	}
+}

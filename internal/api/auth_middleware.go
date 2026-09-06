@@ -41,7 +41,7 @@ func (s *Server) authenticate() gin.HandlerFunc {
 		principal := security.Principal{
 			Actor:     session.Actor,
 			SessionID: session.ID,
-			Source:    remoteSource(c.Request.RemoteAddr),
+			Source:    s.clientSource(c),
 			RequestID: c.GetString(requestIDKey),
 		}
 		c.Request = c.Request.WithContext(security.WithPrincipal(c.Request.Context(), principal))

@@ -22,8 +22,14 @@ func newSessionApplicationStub() *sessionApplicationStub {
 	}}
 }
 
-func (s *sessionApplicationStub) Create(_ context.Context, token, _ string) (domain.ManagementSession, security.SessionCredentials, error) {
-	if token != "bootstrap-token-with-at-least-32-characters" {
+func (*sessionApplicationStub) SetupStatus(context.Context) (bool, error) { return true, nil }
+
+func (*sessionApplicationStub) Setup(context.Context, string, string, string) (domain.AdminAccount, error) {
+	return domain.AdminAccount{}, security.ErrAlreadyInitialized
+}
+
+func (s *sessionApplicationStub) Create(_ context.Context, username, password, _ string) (domain.ManagementSession, security.SessionCredentials, error) {
+	if username != "admin" || password != "a secure password" {
 		return domain.ManagementSession{}, security.SessionCredentials{}, security.ErrUnauthenticated
 	}
 	return s.session, security.SessionCredentials{Token: "session-token", CSRFToken: "csrf-token", Actor: "admin", ExpiresAt: s.session.ExpiresAt}, nil
@@ -49,6 +55,8 @@ func (s *sessionApplicationStub) KeepAlive(context.Context, string) (domain.Mana
 
 func (*sessionApplicationStub) Revoke(context.Context, string) error { return nil }
 
+func (*sessionApplicationStub) ChangePassword(context.Context, string, string) error { return nil }
+
 type auditApplicationStub struct{ events []domain.AuditEvent }
 
 func (a *auditApplicationStub) Record(_ context.Context, event domain.AuditEvent) {
@@ -69,9 +77,7 @@ func TestManagementAPIRequiresSessionAndCSRF(t *testing.T) {
 		t.Fatalf("unauthenticated status = %d, request ID = %q", unauthenticated.Code, unauthenticated.Header().Get("X-Request-ID"))
 	}
 
-	login := performRequest(handler, http.MethodPost, "/api/v1/session", "", map[string]string{
-		"Authorization": "Bearer bootstrap-token-with-at-least-32-characters",
-	})
+	login := performRequest(handler, http.MethodPost, "/api/v1/session", `{"username":"admin","password":"a secure password"}`, map[string]string{"Content-Type": "application/json"})
 	if login.Code != http.StatusCreated || strings.Contains(login.Body.String(), "session-token") {
 		t.Fatalf("login status = %d, body = %q", login.Code, login.Body.String())
 	}

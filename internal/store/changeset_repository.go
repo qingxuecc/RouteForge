@@ -124,7 +124,7 @@ func (r *SQLiteRepository) ConfirmChangeSet(ctx context.Context, id string, now 
 			if err != nil {
 				return err
 			}
-			if !activeSession.ExpiresAt.After(now.UTC()) {
+			if !activeSession.ExpiresAt.After(now.UTC()) || !activeSession.AbsoluteExpiresAt.After(now.UTC()) {
 				return ErrSessionMismatch
 			}
 		}

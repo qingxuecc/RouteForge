@@ -108,6 +108,11 @@ func (s *ChangeSetExecutionService) Rollback(ctx context.Context, id string) (it
 // Keep the fallback for factories whose Build is already discovery-independent.
 func (s *ChangeSetExecutionService) buildForRestore(ctx context.Context, config domain.ConfigSnapshot) ([]transaction.Participant, error) {
 	if factory, ok := s.participants.(interface {
+		BuildForConfigRestore(context.Context, domain.ConfigSnapshot) ([]transaction.Participant, error)
+	}); ok {
+		return factory.BuildForConfigRestore(ctx, config)
+	}
+	if factory, ok := s.participants.(interface {
 		BuildForRestore(context.Context) ([]transaction.Participant, error)
 	}); ok {
 		return factory.BuildForRestore(ctx)

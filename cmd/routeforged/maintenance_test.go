@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"routeforge/internal/security"
 	"routeforge/internal/store"
+	"time"
 )
 
 func TestMaintenanceBackupVerifyAndRestoreCommands(t *testing.T) {
@@ -48,5 +51,39 @@ func TestMaintenanceBackupVerifyAndRestoreCommands(t *testing.T) {
 		if err := runMaintenance(args, &output); err == nil {
 			t.Fatalf("invalid args accepted: %v", args)
 		}
+	}
+}
+
+func TestMaintenanceResetAdminReadsPasswordFromProtectedSource(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "state.db")
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository := store.NewSQLiteRepository(db)
+	if err := repository.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := security.NewIdentityManager(repository, time.Minute, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := identity.Setup(context.Background(), "admin", "a secure password", "test"); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	_ = sqlDB.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	called := 0
+	err = runMaintenanceWithPassword([]string{"reset-admin", "-database", path}, &output, func(io.Writer) (string, error) {
+		called++
+		return "a recovered password", nil
+	})
+	if err != nil || called != 1 || !strings.Contains(output.String(), "password reset") {
+		t.Fatalf("output=%q called=%d err=%v", output.String(), called, err)
 	}
 }

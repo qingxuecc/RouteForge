@@ -27,6 +27,9 @@ func (a Applier) Apply(ctx context.Context, rules string) error {
 	if _, err := a.runner.Run(ctx, "nft", "list", "table", "ip", "routeforge_nat"); err == nil {
 		prefix += "delete table ip routeforge_nat\n"
 	}
+	if _, err := a.runner.Run(ctx, "nft", "list", "table", "inet", "routeforge_policy"); err == nil {
+		prefix += "delete table inet routeforge_policy\n"
+	}
 	file, err := os.CreateTemp(a.temporaryDirectory, "routeforge-nft-*.nft")
 	if err != nil {
 		return err

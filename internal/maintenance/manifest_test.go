@@ -40,7 +40,7 @@ func TestManifestVerifiesAllStateTablesAndPrivateFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.SchemaVersion != 1 || manifest.Generation != 0 || len(manifest.Tables) != 8 || manifest.Tables["network_settings"] != 1 {
+	if manifest.SchemaVersion != 9 || manifest.Generation != 0 || len(manifest.Tables) != 17 || manifest.Tables["network_settings"] != 1 || manifest.Tables["admin_accounts"] != 0 || manifest.Tables["network_segments"] != 1 || manifest.Tables["wireguard_tunnels"] != 0 || manifest.Tables["network_ipv6"] != 1 || manifest.Tables["uplinks"] != 0 || manifest.Tables["wan_groups"] != 0 || manifest.Tables["routing_policies"] != 0 || manifest.Tables["qos_policies"] != 0 || manifest.Tables["traffic_rules"] != 0 {
 		t.Fatalf("manifest=%+v", manifest)
 	}
 	if info, err := os.Stat(path + ".json"); err != nil || info.Mode().Perm() != 0600 {

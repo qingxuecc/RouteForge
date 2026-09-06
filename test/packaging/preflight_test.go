@@ -24,7 +24,6 @@ func TestPackagedPreflightReadOnly(t *testing.T) {
 	}
 	lab := newPackageLab(t, packages)
 	lab.dpkg(true, "--install", lab.packagePath("0.5.0~test2"))
-	token := lab.token()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, lab.binary(), "preflight", "-json")
@@ -40,8 +39,6 @@ func TestPackagedPreflightReadOnly(t *testing.T) {
 		t.Fatal("exit code does not match report", err, stderr.String())
 	}
 	lab.requireAbsent("var/lib/routeforge/routeforge.db", "var/lib/routeforge/routeforge.db.lock", "etc/systemd/system/multi-user.target.wants/routeforge.service")
-	if lab.token() != token {
-		t.Fatal("preflight changed credentials")
-	}
+	lab.requireAbsent("etc/routeforge/admin.token")
 	lab.requireExists("usr/share/doc/routeforge/COMPATIBILITY.md", "usr/share/doc/routeforge/VM_VALIDATION.md")
 }

@@ -34,7 +34,7 @@ func (p *Participant) Snapshot(ctx context.Context) (json.RawMessage, error) {
 	active := stringSet(activeNames)
 	snapshot := participantSnapshot{Profiles: make([]profileSnapshot, 0, len(names))}
 	for _, id := range names {
-		if !strings.HasPrefix(id, "routeforge:") {
+		if !ownsConnection(id) {
 			continue
 		}
 		output, err := p.runner.Run(ctx, "nmcli", "--escape", "no", "-g", "GENERAL.FILENAME", "connection", "show", "id", id)
@@ -75,7 +75,7 @@ func (p *Participant) Restore(ctx context.Context, raw json.RawMessage) error {
 		return fmt.Errorf("list current NetworkManager connections before restore: %w", err)
 	}
 	for _, id := range current {
-		if !strings.HasPrefix(id, "routeforge:") {
+		if !ownsConnection(id) {
 			continue
 		}
 		if _, err := p.runner.Run(ctx, "nmcli", "connection", "delete", "id", id); err != nil {
@@ -106,7 +106,7 @@ func (p *Participant) validateSnapshot(snapshot participantSnapshot) error {
 	paths := make(map[string]bool, len(snapshot.Profiles))
 	for _, profile := range snapshot.Profiles {
 		path := filepath.Clean(profile.Path)
-		if !strings.HasPrefix(profile.ID, "routeforge:") || !withinDirectory(p.connectionsDirectory, path) {
+		if !ownsConnection(profile.ID) || !withinDirectory(p.connectionsDirectory, path) {
 			return fmt.Errorf("snapshot contains unsafe connection %q at %q", profile.ID, profile.Path)
 		}
 		if ids[profile.ID] || paths[path] {

@@ -22,7 +22,6 @@ func TestPackagedMaintenanceRestore(t *testing.T) {
 	}
 	lab := newPackageLab(t, packages)
 	lab.dpkg(true, "--install", lab.packagePath("0.5.0~test2"))
-	token := lab.token()
 	config, err := os.ReadFile(lab.path("etc/default/routeforge"))
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +48,9 @@ func TestPackagedMaintenanceRestore(t *testing.T) {
 	}
 	lab.command(lab.binary(), "maintenance", "check", "-database", lab.database())
 	after, err := os.ReadFile(lab.path("etc/default/routeforge"))
-	if err != nil || string(after) != string(config) || lab.token() != token {
+	if err != nil || string(after) != string(config) {
 		t.Fatal("restore changed non-database configuration")
 	}
+	lab.requireAbsent("etc/routeforge/admin.token")
 	lab.requireAbsent("etc/systemd/system/multi-user.target.wants/routeforge.service")
 }

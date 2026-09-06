@@ -7,7 +7,12 @@ import (
 	"routeforge/internal/backend/dnsmasq"
 	"routeforge/internal/backend/networkmanager"
 	"routeforge/internal/backend/nftables"
+	"routeforge/internal/backend/pppoe"
+	qosbackend "routeforge/internal/backend/qos"
+	routingbackend "routeforge/internal/backend/routing"
 	"routeforge/internal/backend/systemd"
+	wgbackend "routeforge/internal/backend/wireguard"
+	"routeforge/internal/domain"
 	"routeforge/internal/transaction"
 )
 
@@ -25,4 +30,40 @@ func (f *ParticipantFactory) BuildForRestore(context.Context) ([]transaction.Par
 		nftables.NewParticipant(f.runner, f.paths.TemporaryDirectory, ""),
 		dnsmasq.NewParticipant(f.runner, f.paths.DNSMasqInclude, ""),
 	}, nil
+}
+
+func (f *ParticipantFactory) BuildForConfigRestore(ctx context.Context, config domain.ConfigSnapshot) ([]transaction.Participant, error) {
+	participants, err := f.BuildForRestore(ctx)
+	if err != nil {
+		return participants, err
+	}
+	hasPPPoE := false
+	for _, uplink := range config.Uplinks {
+		if uplink.Type == domain.UplinkPPPoE {
+			hasPPPoE = true
+			break
+		}
+	}
+	if len(config.WireGuardTunnels) == 0 && !hasPPPoE && len(config.Uplinks) == 0 && len(config.QoSPolicies) == 0 {
+		return participants, nil
+	}
+	if f.secretStore == nil {
+		return nil, fmt.Errorf("network secret snapshot restore requires the master key")
+	}
+	withSecrets := make([]transaction.Participant, 0, len(participants)+2)
+	withSecrets = append(withSecrets, participants[0])
+	if len(config.WireGuardTunnels) > 0 {
+		withSecrets = append(withSecrets, wgbackend.NewParticipant(f.runner, f.secretStore, f.paths.TemporaryDirectory, nil))
+	}
+	if hasPPPoE {
+		withSecrets = append(withSecrets, pppoe.NewParticipant(f.runner, f.secretStore, f.paths.NetworkManagerConnections, nil))
+	}
+	if len(config.Uplinks) > 0 {
+		withSecrets = append(withSecrets, routingbackend.NewParticipant(f.runner, nil))
+	}
+	if len(config.QoSPolicies) > 0 {
+		withSecrets = append(withSecrets, qosbackend.NewRestoreParticipant(f.runner))
+	}
+	withSecrets = append(withSecrets, participants[1:]...)
+	return withSecrets, nil
 }

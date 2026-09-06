@@ -5,13 +5,14 @@ import "time"
 type InterfacePurpose string
 
 const (
-	PurposeUnassigned InterfacePurpose = "unassigned"
-	PurposeWAN        InterfacePurpose = "wan"
-	PurposeLANPort    InterfacePurpose = "lan_bridge_port"
+	PurposeUnassigned  InterfacePurpose = "unassigned"
+	PurposeWAN         InterfacePurpose = "wan"
+	PurposeLANPort     InterfacePurpose = "lan_bridge_port"
+	PurposeSegmentPort InterfacePurpose = "segment_port"
 )
 
 func (p InterfacePurpose) Valid() bool {
-	return p == PurposeUnassigned || p == PurposeWAN || p == PurposeLANPort
+	return p == PurposeUnassigned || p == PurposeWAN || p == PurposeLANPort || p == PurposeSegmentPort
 }
 
 type IPv4Method string
@@ -71,10 +72,18 @@ type InterfaceConfigRequest struct {
 }
 
 type ConfigSnapshot struct {
-	Generation   int64              `json:"generation"`
-	Interfaces   []ManagedInterface `json:"interfaces"`
-	LAN          LANConfig          `json:"lan"`
-	DHCP         DHCPConfig         `json:"dhcp"`
-	Forwarding   IPv4Forwarding     `json:"forwarding"`
-	PortForwards []PortForward      `json:"portForwards"`
+	Generation       int64              `json:"generation"`
+	Interfaces       []ManagedInterface `json:"interfaces"`
+	LAN              LANConfig          `json:"lan"`
+	DHCP             DHCPConfig         `json:"dhcp"`
+	Forwarding       IPv4Forwarding     `json:"forwarding"`
+	PortForwards     []PortForward      `json:"portForwards"`
+	TrafficRules     []TrafficRule      `json:"trafficRules,omitempty"`
+	Segments         []NetworkSegment   `json:"segments,omitempty"`
+	WireGuardTunnels []WireGuardTunnel  `json:"wireguardTunnels,omitempty"`
+	IPv6             IPv6Config         `json:"ipv6"`
+	Uplinks          []Uplink           `json:"uplinks,omitempty"`
+	WANGroups        []WANGroup         `json:"wanGroups,omitempty"`
+	RoutingPolicies  []RoutingPolicy    `json:"routingPolicies,omitempty"`
+	QoSPolicies      []QoSPolicy        `json:"qosPolicies,omitempty"`
 }

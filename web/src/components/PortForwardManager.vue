@@ -48,7 +48,7 @@ defineExpose({ reset })
 
 <template>
   <section>
-    <div class="section-heading"><h2>显式端口转发</h2><span>M4.3 · WAN 入站唯一例外</span></div>
+    <div class="section-heading"><h2>端口转发</h2><span>WAN 端口映射</span></div>
     <p>保存只修改草稿。校验、应用、确认和超时回滚继续由 ChangeSet 管理；Docker 目标端口必须已由 Docker 发布。</p>
 
     <article v-for="item in items" :key="item.id" class="port-forward-row">

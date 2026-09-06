@@ -37,7 +37,7 @@ func NewChangeSetService(repository ChangeSetRepository, audit ...AuditRecorder)
 }
 
 // Create freezes a validated configuration and its plan. Applying that frozen
-// record is intentionally delegated to the M3 transaction coordinator.
+// record is intentionally delegated to the transaction coordinator.
 func (s *ChangeSetService) Create(ctx context.Context, baseGeneration int64, acknowledgeWarnings bool) (item domain.ChangeSet, resultErr error) {
 	defer func() { recordChangeSetAudit(s.audit, ctx, "changeset.create", item, resultErr) }()
 	config, err := s.repository.Snapshot(ctx)

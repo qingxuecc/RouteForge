@@ -13,7 +13,7 @@ defineEmits<{
 }>()
 
 function purposeLabel(value: InterfacePurpose): string {
-  return { wan: 'WAN', lan_bridge_port: 'LAN Bridge 端口', unassigned: '未分配' }[value]
+  return { wan: 'WAN', lan_bridge_port: 'LAN Bridge 端口（兼容）', segment_port: '网段 / VLAN 端口', unassigned: '未分配' }[value]
 }
 </script>
 

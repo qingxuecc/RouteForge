@@ -6,7 +6,6 @@ case "$1" in
       install -d -m 0700 "$rf_dir"
     done
     rf_inspect backup
-    "$rf_binary" maintenance init-token -token-file "$rf_root/etc/routeforge/admin.token"
     rf_reload
     echo "RouteForge installed but not started. Review /usr/share/doc/routeforge/INSTALL.md."
     ;;

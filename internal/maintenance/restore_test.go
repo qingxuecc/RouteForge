@@ -41,7 +41,9 @@ func TestRestoreMigratesLegacyRevokesSessionsAndInvalidatesPlans(t *testing.T) {
 	source, db, repository := maintenanceDB(t)
 	mustDo(t, db.Exec("UPDATE config_state SET generation=9").Error)
 	mustDo(t, db.Exec("PRAGMA user_version=0").Error)
-	mustDo(t, db.Exec("INSERT INTO management_sessions VALUES ('session','hash','csrf','admin','local','now','now','later')").Error)
+	mustDo(t, db.Exec(`INSERT INTO management_sessions
+		(id, token_hash, csrf_hash, actor, source, created_at, last_seen_at, expires_at)
+		VALUES ('session','hash','csrf','admin','local','now','now','later')`).Error)
 	for _, state := range []domain.ChangeSetState{domain.ChangeSetValidated, domain.ChangeSetConfirmed} {
 		mustDo(t, repository.CreateChangeSet(ctx, domain.ChangeSet{ID: string(state), State: state, Plan: json.RawMessage(`{}`), Config: json.RawMessage(`{}`), CreatedAt: time.Now()}))
 		mustDo(t, db.Exec("INSERT INTO snapshots VALUES (?,0,'nftables','{}','now')", string(state)).Error)

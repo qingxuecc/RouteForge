@@ -7,7 +7,7 @@ export PATH="/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
 if [[ "${1:-}" == "--namespace" ]]; then
   if [[ "$(id -u)" != "0" || "$(readlink /proc/self/ns/net)" == "${ROUTEFORGE_M44_PARENT_NETNS:-}" || -z "${ROUTEFORGE_M44_PARENT_NETNS:-}" ]]; then
-    echo "M4.4 must run in a fresh root network/mount/PID namespace" >&2
+    echo "The network integration suite must run in a fresh root network/mount/PID namespace" >&2
     exit 1
   fi
   mount --make-rprivate /
@@ -19,7 +19,7 @@ if [[ "${1:-}" == "--namespace" ]]; then
 fi
 
 for executable in docker dockerd containerd runc ip nft iptables-save nsenter unshare mount sudo sysctl; do
-  command -v "$executable" >/dev/null || { echo "M4.4 dependency missing: $executable" >&2; exit 1; }
+  command -v "$executable" >/dev/null || { echo "Network integration dependency missing: $executable" >&2; exit 1; }
 done
 go_bin="${GO_BIN:-go}"
 build_dir="$(mktemp -d /tmp/routeforge-m44-build.XXXXXX)"

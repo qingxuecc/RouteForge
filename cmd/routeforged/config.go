@@ -20,9 +20,14 @@ type config struct {
 	temporaryDirectory        string
 	adminTokenFile            string
 	sessionTTL                time.Duration
+	absoluteSessionTTL        time.Duration
+	setupTrustedCIDRs         string
+	trustedProxyCIDRs         string
 	secureCookies             bool
 	dockerSocket              string
 	dockerTimeout             time.Duration
+	secretKeyPath             string
+	metricsListenAddress      string
 }
 
 func parseFlags() config {
@@ -35,11 +40,16 @@ func parseFlags() config {
 	flag.StringVar(&configuration.sysctlDropIn, "sysctl-drop-in", "/etc/sysctl.d/90-routeforge.conf", "RouteForge sysctl drop-in path")
 	flag.StringVar(&configuration.dnsmasqInclude, "dnsmasq-include", "/etc/dnsmasq.d/routeforge.conf", "RouteForge dnsmasq include path")
 	flag.StringVar(&configuration.temporaryDirectory, "temporary-directory", "", "directory for temporary backend validation files")
-	flag.StringVar(&configuration.adminTokenFile, "admin-token-file", "", "path to a mode 0600 file containing the admin bootstrap token")
-	flag.DurationVar(&configuration.sessionTTL, "session-ttl", 20*time.Second, "management session lifetime without keepalive")
+	flag.StringVar(&configuration.adminTokenFile, "admin-token-file", "", "deprecated bootstrap token path (ignored)")
+	flag.DurationVar(&configuration.sessionTTL, "session-ttl", 30*time.Minute, "management session idle lifetime")
+	flag.DurationVar(&configuration.absoluteSessionTTL, "absolute-session-ttl", 12*time.Hour, "maximum management session lifetime")
+	flag.StringVar(&configuration.setupTrustedCIDRs, "setup-trusted-cidrs", "127.0.0.0/8,::1/128", "comma-separated client CIDRs allowed to initialize the administrator")
+	flag.StringVar(&configuration.trustedProxyCIDRs, "trusted-proxy-cidrs", "", "comma-separated reverse-proxy CIDRs allowed to supply X-Forwarded-For")
 	flag.BoolVar(&configuration.secureCookies, "secure-cookies", false, "mark management cookies Secure (required behind HTTPS)")
 	flag.StringVar(&configuration.dockerSocket, "docker-socket", "/var/run/docker.sock", "Docker Engine Unix socket used for read-only discovery")
 	flag.DurationVar(&configuration.dockerTimeout, "docker-timeout", 3*time.Second, "timeout for Docker Engine discovery requests")
+	flag.StringVar(&configuration.secretKeyPath, "secret-key", "/etc/routeforge/secret.key", "root-only master key for recoverable network secrets")
+	flag.StringVar(&configuration.metricsListenAddress, "metrics-listen", "127.0.0.1:9090", "loopback listen address for Prometheus metrics (empty disables it)")
 	flag.Parse()
 	return configuration
 }
@@ -82,4 +92,18 @@ func isLocalListenAddress(address string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func splitCSV(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			result = append(result, part)
+		}
+	}
+	return result
 }

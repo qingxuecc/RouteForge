@@ -17,7 +17,7 @@ trap cleanup EXIT
 cat > "$tmp_root/key.batch" <<'EOF'
 Key-Type: RSA
 Key-Length: 2048
-Name-Real: RouteForge M5.4 Test
+Name-Real: RouteForge Release Test
 Name-Email: routeforge-m54-test@example.invalid
 Expire-Date: 0
 %no-protection
@@ -130,4 +130,4 @@ if "$script_dir/verify-release.sh" "$wrong_fingerprint" "$wrong_fingerprint/rout
   exit 1
 fi
 
-echo "M5.4 release signing and reproducibility checks passed"
+echo "Release signing and reproducibility checks passed"

@@ -40,13 +40,17 @@ func (p *Participant) Apply(ctx context.Context) error {
 		desired[profile.ID] = true
 	}
 	for _, id := range existing {
-		if strings.HasPrefix(id, "routeforge:") && !desired[id] {
+		if ownsConnection(id) && !desired[id] {
 			if _, err := p.runner.Run(ctx, "nmcli", "connection", "delete", "id", id); err != nil {
 				return fmt.Errorf("delete obsolete connection %s: %w", id, err)
 			}
 		}
 	}
 	return p.applier.Apply(ctx, p.profiles)
+}
+
+func ownsConnection(id string) bool {
+	return strings.HasPrefix(id, "routeforge:") && !strings.HasPrefix(id, "routeforge:pppoe:")
 }
 
 func listConnectionNames(ctx context.Context, runner command.Runner, active bool) ([]string, error) {

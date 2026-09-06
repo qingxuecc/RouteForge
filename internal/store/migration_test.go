@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 func TestVersionedMigrationPreservesLegacyStateAndIsIdempotent(t *testing.T) {
@@ -25,6 +27,33 @@ func TestVersionedMigrationPreservesLegacyStateAndIsIdempotent(t *testing.T) {
 		if err := db.Raw("SELECT generation FROM config_state").Scan(&generation).Error; err != nil || generation != 83 {
 			t.Fatalf("generation=%d err=%v", generation, err)
 		}
+	}
+}
+
+func TestSchemaOneMigratesDirectlyToCurrentSchema(t *testing.T) {
+	db := testDatabase(t, "schema-one-to-current")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := migrateV1(tx); err != nil {
+			return err
+		}
+		return tx.Exec("PRAGMA user_version=1").Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("UPDATE config_state SET generation = 41 WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewSQLiteRepository(db).Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	version, err := SchemaVersion(db)
+	if err != nil || version != CurrentSchemaVersion {
+		t.Fatalf("version=%d err=%v", version, err)
+	}
+	var generation int
+	if err := db.Raw("SELECT generation FROM config_state WHERE id = 1").Scan(&generation).Error; err != nil || generation != 41 {
+		t.Fatalf("generation=%d err=%v", generation, err)
 	}
 }
 

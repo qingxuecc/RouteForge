@@ -9,7 +9,7 @@ import (
 	"routeforge/internal/domain"
 )
 
-// migrateV1 imports the unversioned M4/M5.1 schema without discarding data.
+// migrateV1 imports the original unversioned schema without discarding data.
 func migrateV1(tx *gorm.DB) error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS config_state (id INTEGER PRIMARY KEY CHECK(id = 1), generation INTEGER NOT NULL);`,

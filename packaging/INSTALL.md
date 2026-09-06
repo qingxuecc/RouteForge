@@ -41,17 +41,17 @@ sudo apt install ./build/routeforge_0.5.0~alpha3_amd64.deb
 sudo systemctl enable --now routeforge.service
 ```
 
-RouteForge 的包脚本**不启动、不停止、不重启，也不自动 enable 服务**。默认监听 `127.0.0.1:8080`；通过 SSH 本地端口转发访问，或配置 HTTPS 反向代理。`/etc/default/routeforge` 是由 dpkg 保留本地修改的 conffile；其中 `ROUTEFORGE_OPTIONS` 可调整监听与确认时间，不应存放令牌。非 loopback 地址须同时启用 `-secure-cookies`。
+RouteForge 的包脚本**不启动、不停止、不重启，也不自动 enable 服务**。默认管理页面监听 `127.0.0.1:8080`，Prometheus 独立监听 `127.0.0.1:9090`；通过 SSH 本地端口转发访问，或配置 HTTPS 反向代理。`/etc/default/routeforge` 是由 dpkg 保留本地修改的 conffile；其中 `ROUTEFORGE_OPTIONS` 可调整监听与确认时间，不应存放令牌。管理监听非 loopback 地址须同时启用 `-secure-cookies`；Prometheus 监听固定要求 loopback。
 
 - `/usr/bin/routeforged`：内嵌 Web 的守护进程，新增离线维护子命令。
 - `/usr/lib/systemd/system/routeforge.service`：以 root 调用网络后端；限制不能阻断 nft/sysctl/NetworkManager 写入。
-- `/etc/routeforge/admin.token`：首次安装生成，0600；升级不轮换、不输出到日志。管理员可在本地用 `sudo cat` 读取后登录 Web。
+- `/etc/routeforge/secret.key`：守护进程首次启动时生成的 32 字节网络秘密主密钥，0600；不属于数据库备份，WireGuard/PPPoE 恢复必须使用匹配密钥。
 - `/var/lib/routeforge/routeforge.db`：SQLite；父目录 0700。
 - `/var/lib/routeforge/routeforge.db.lock`：守护进程与维护操作的排他锁，**不要删除锁文件来绕过检查**。
 - `/var/lib/routeforge/backups/`：升级/卸载前生成的 0600 SQLite 备份与 `.db.json` 校验清单，目录 0700。
 - `/usr/share/doc/routeforge/LICENSE`、`NOTICE`、`copyright`、`THIRD_PARTY_NOTICES.md` 和 `RELEASE_VERIFICATION.md`：许可证、依赖声明和签名验证说明；发布 SBOM 位于随制品提供的 release 目录，不写入 SQLite。
 
-服务启动仍只加载数据库和恢复过期 ChangeSet；新网络配置必须通过认证 API 的 ChangeSet 流程显式应用。
+服务启动后首次从可信来源打开 Web 创建唯一管理员；旧 `admin.token` 在升级时保持原样但不再参与认证。新网络配置仍必须通过认证 API 的 ChangeSet 流程显式应用。
 
 ## 冷升级
 
@@ -69,11 +69,13 @@ RouteForge 的包脚本**不启动、不停止、不重启，也不自动 enable
 
 M5.2 使用 schema 版本账本，迁移失败整体回滚，拒绝高于当前程序支持范围的数据库；新版包脚本拒绝包版本降级。`maintenance verify`/`restore` 支持带清单的离线状态恢复，但不会恢复宿主网络，也不能用于软件降级。恢复会保留旧库安全备份、注销旧会话并使旧待执行计划失效。详细命令、兼容范围与失败处理见 [备份恢复指南](BACKUP_RESTORE.md)。
 
+WireGuard/PPPoE 主密钥需要轮换时，先停服务并备份，再使用 `maintenance rotate-secret-key -secret-key <旧路径> -new-secret-key <新路径>`；成功后修改 `ROUTEFORGE_OPTIONS` 指向新路径再启动。该操作不覆盖旧密钥，完整顺序见备份恢复指南。
+
 ## 移除与 purge
 
 先完成所有 ChangeSet 并停止服务，再执行 `sudo apt remove routeforge`。脚本会检查并备份状态，移除该服务的开机启用链接，但不会改变已应用的 NetworkManager profile、dnsmasq/sysctl 文件或 nftables 规则；网络可能继续工作，但不再有 RouteForge 回滚守护。需要撤销网络配置时，应在卸载前另行安排经过验证的维护流程。
 
-`sudo apt purge routeforge` 删除 dpkg 管理的 conffile 和生成的 bootstrap token，**仍保留数据库、锁文件、备份以及已应用网络工件**，避免不可恢复的数据丢失/断网。保留数据中的旧会话、快照和版本兼容性须在重装前检查；重装会生成新 bootstrap token。
+`sudo apt purge routeforge` 删除 dpkg 管理的 conffile 和升级遗留的 `admin.token`，**仍保留数据库、锁文件、备份以及已应用网络工件**，避免不可恢复的数据丢失/断网。保留数据中的账户、会话、快照和版本兼容性须在重装前检查；重新安装后若数据库中尚无管理员，则从可信来源打开 Web 完成首次初始化。
 
 ## 验证范围
 

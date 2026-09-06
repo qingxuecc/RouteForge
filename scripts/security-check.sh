@@ -28,7 +28,10 @@ fi
 
 npm_path="$(command -v "$npm_bin")"
 export PATH="$(dirname -- "$npm_path"):$PATH"
-(cd "$repo_root/web" && "$npm_bin" run check && "$npm_bin" run build)
+(cd "$repo_root/web" && "$npm_bin" run check && "$npm_bin" test && "$npm_bin" run build)
+if [[ "$release_mode" == 1 || "${RUN_E2E:-0}" == 1 ]]; then
+  (cd "$repo_root/web" && "$npm_bin" run test:e2e)
+fi
 
 govulncheck_bin="${GOVULNCHECK_BIN:-govulncheck}"
 if command -v "$govulncheck_bin" >/dev/null 2>&1; then
@@ -38,16 +41,16 @@ else
 fi
 
 npm_audit_bin="${NPM_AUDIT_BIN:-$npm_bin}"
-if command -v "$npm_audit_bin" >/dev/null 2>&1 && (cd "$repo_root/web" && "$npm_audit_bin" audit --omit=dev --audit-level=high); then
+if command -v "$npm_audit_bin" >/dev/null 2>&1 && (cd "$repo_root/web" && "$npm_audit_bin" audit --audit-level=high); then
   :
 else
   fail_or_warn "npm high-severity audit did not complete successfully"
 fi
 
-if grep -RInE --exclude-dir=.git --exclude-dir=build --exclude-dir=node_modules --exclude='*.db' --exclude='*.lock' --exclude='security-check.sh' -- '-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}' "$repo_root" >/dev/null 2>&1; then
+if grep -RInE --exclude-dir=.git --exclude-dir=.cache --exclude-dir=build --exclude-dir=dist --exclude-dir=node_modules --exclude-dir=release --exclude-dir=test-results --exclude='*.db' --exclude='*.lock' --exclude='security-check.sh' -- '-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}' "$repo_root" >/dev/null 2>&1; then
   fail_or_warn "repository contains a credential-shaped value"
 fi
-if find "$repo_root" -path "$repo_root/.git" -prune -o -path "$repo_root/build" -prune -o -path "$repo_root/web/node_modules" -prune -o -type f \( -name 'admin.token' -o -name '*.db' -o -name '*.key' \) -print | grep . >/dev/null 2>&1; then
+if find "$repo_root" -path "$repo_root/.git" -prune -o -path "$repo_root/.cache" -prune -o -path "$repo_root/build" -prune -o -path "$repo_root/release" -prune -o -path "$repo_root/web/node_modules" -prune -o -type f \( -name 'admin.token' -o -name '*.db' -o -name '*.key' \) -print | grep . >/dev/null 2>&1; then
   fail_or_warn "credential or database files are tracked"
 fi
 

@@ -21,7 +21,7 @@ func TestValidateAndPlanRejectsWANAsBridgePort(t *testing.T) {
 	t.Fatal("expected wan_in_bridge diagnostic")
 }
 
-func TestValidateAndPlanCreatesM2Steps(t *testing.T) {
+func TestValidateAndPlanCreatesExpectedSteps(t *testing.T) {
 	wan := domain.ManagedInterface{ID: "wan-1", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}}
 	lan := domain.ManagedInterface{ID: "lan-1", Purpose: domain.PurposeLANPort, IPv4: domain.IPv4Config{Method: domain.IPv4None}}
 	settings := domain.DefaultNetworkSettings()
@@ -99,6 +99,55 @@ func TestValidateAndPlanRejectsDuplicateAndOutsideLANPortForwards(t *testing.T) 
 	result := ValidateAndPlan(domain.ConfigSnapshot{Interfaces: []domain.ManagedInterface{wan}, LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding, PortForwards: forwards})
 	assertDiagnostic(t, result, "duplicate_port_forward")
 	assertDiagnostic(t, result, "port_forward_target_outside_lan")
+}
+
+func TestValidateAndPlanCreatesTaggedGuestSegment(t *testing.T) {
+	settings := domain.DefaultNetworkSettings()
+	wan := domain.ManagedInterface{ID: "wan-1", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}}
+	trunk := domain.ManagedInterface{ID: "trunk-1", Purpose: domain.PurposeSegmentPort, IPv4: domain.IPv4Config{Method: domain.IPv4None}}
+	config := domain.ConfigSnapshot{
+		Interfaces: []domain.ManagedInterface{wan, trunk}, LAN: settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+		Segments: []domain.NetworkSegment{
+			{ID: "lan", Name: "LAN", Kind: domain.SegmentLAN, BridgeName: "br-lan", IPv4CIDR: "10.10.1.1/24", DHCP: settings.DHCP},
+			{ID: "guest", Name: "Guest", Kind: domain.SegmentGuest, BridgeName: "br-guest", IPv4CIDR: "10.20.0.1/24", DHCP: domain.DHCPConfig{Enabled: true, RangeStart: "10.20.0.100", RangeEnd: "10.20.0.200", Lease: "4h", Domain: "guest"}, Attachments: []domain.SegmentAttachment{{InterfaceID: "trunk-1", Mode: domain.AttachmentTagged, VLANID: 20}}},
+		},
+	}
+	result := ValidateAndPlan(config)
+	if !result.Valid {
+		t.Fatalf("diagnostics = %#v", result.Diagnostics)
+	}
+	for _, want := range []string{"network.segment.guest", "network.vlan.guest.trunk-1.20", "dhcp.segment.guest", "firewall.routeforge"} {
+		found := false
+		for _, step := range result.Steps {
+			found = found || step.ID == want
+		}
+		if !found {
+			t.Fatalf("steps = %#v, missing %q", result.Steps, want)
+		}
+	}
+}
+
+func TestValidateAndPlanIncludesEnabledTrafficRule(t *testing.T) {
+	settings := domain.DefaultNetworkSettings()
+	config := domain.ConfigSnapshot{
+		Interfaces: []domain.ManagedInterface{{ID: "wan-1", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4DHCP}}},
+		LAN:        settings.LAN, DHCP: settings.DHCP, Forwarding: settings.Forwarding,
+	}
+	config.TrafficRules = []domain.TrafficRule{{
+		ID: "allow-dns", Name: "Allow DNS", Enabled: true, Priority: 100, Family: domain.TrafficFamilyAny,
+		Protocol: domain.TrafficProtocolUDP, SourceZone: domain.ZoneGuest, DestinationZone: domain.ZoneDevice,
+		DestinationPort: 53, Action: domain.TrafficActionAccept,
+	}}
+	result := ValidateAndPlan(config)
+	if !result.Valid {
+		t.Fatalf("diagnostics=%#v", result.Diagnostics)
+	}
+	for _, step := range result.Steps {
+		if step.ID == "firewall.traffic-rule.allow-dns" {
+			return
+		}
+	}
+	t.Fatalf("traffic rule step missing: %#v", result.Steps)
 }
 
 func assertDiagnostic(t *testing.T, result Result, code string) {

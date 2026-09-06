@@ -19,8 +19,8 @@ defineEmits<{
 
 <template>
   <section class="network-form">
-    <div class="section-heading"><h2>LAN Bridge 与 DHCP 草稿</h2><span>M2</span></div>
-    <p>该表单保存期望配置。安全应用、60 秒确认和回滚将在 ChangeSet 阶段启用。</p>
+    <div class="section-heading"><h2>LAN Bridge 与 DHCP 草稿</h2><span>草稿配置</span></div>
+    <p>该表单保存期望配置。安全应用、60 秒确认和回滚由 ChangeSet 流程统一处理。</p>
     <form @submit.prevent="$emit('save')">
       <div class="field-grid">
         <label>Bridge 名称<input v-model.trim="settings.lan.bridgeName" required maxlength="15" /></label>

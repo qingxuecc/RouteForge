@@ -275,6 +275,7 @@ def main() -> int:
     web_id = spdx_id("Package", web_name, web_version)
     packages.append(package_record(web_id, web_name, web_version, "Apache-2.0", "NOASSERTION", purl("npm", web_name, web_version)))
     package_ids.append(web_id)
+    npm_package_ids: set[str] = set()
     for key, package in lock_packages.items():
         if not key or not key.startswith("node_modules/"):
             continue
@@ -287,6 +288,12 @@ def main() -> int:
             print(f"Missing reviewed license for npm package {name}@{version}", file=sys.stderr)
             return 1
         identifier = spdx_id("Npm", name, version)
+        # package-lock records physical installation paths. The same logical
+        # package/version can occur at multiple nested paths, while SPDX IDs
+        # and package URLs identify the logical package. Describe it once.
+        if identifier in npm_package_ids:
+            continue
+        npm_package_ids.add(identifier)
         location = package.get("resolved", "NOASSERTION")
         record = package_record(identifier, name, version, license_value, location, purl("npm", name, version))
         integrity = package.get("integrity", "")
@@ -316,7 +323,10 @@ def main() -> int:
     epoch = args.source_date_epoch or 0
     timestamp = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat().replace("+00:00", "Z")
     packages.sort(key=lambda item: (item["name"], item.get("versionInfo", ""), item["SPDXID"]))
-    relationships = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": item} for item in sorted(package_ids)]
+    if len({item["SPDXID"] for item in packages}) != len(packages):
+        print("Generated SPDX package identifiers are not unique", file=sys.stderr)
+        return 1
+    relationships = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": item} for item in sorted(set(package_ids))]
     document = {
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",

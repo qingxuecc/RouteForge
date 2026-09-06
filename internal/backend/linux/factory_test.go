@@ -38,7 +38,7 @@ func TestParticipantFactoryBuildsParticipantsInSafeOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"networkmanager", "sysctl", "nftables", "dnsmasq"}
+	want := []string{"networkmanager", "policy-routing", "sysctl", "nftables", "dnsmasq"}
 	if len(participants) != len(want) {
 		t.Fatalf("participants = %d, want %d", len(participants), len(want))
 	}

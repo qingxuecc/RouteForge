@@ -48,14 +48,24 @@ type AuditEvent struct {
 }
 
 type ManagementSession struct {
-	ID         string
-	TokenHash  string
-	CSRFHash   string
-	Actor      string
-	Source     string
-	CreatedAt  time.Time
-	LastSeenAt time.Time
-	ExpiresAt  time.Time
+	ID                string
+	AccountID         int
+	TokenHash         string
+	CSRFHash          string
+	Actor             string
+	Source            string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+}
+
+type AdminAccount struct {
+	ID           int       `json:"-"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 func (s ChangeSetState) Terminal() bool {

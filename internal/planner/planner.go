@@ -50,6 +50,12 @@ func ValidateAndPlan(config domain.ConfigSnapshot) Result {
 	}
 	result.Valid = true
 	result.Steps = plan(config)
+	result.Steps = append(result.Steps, planWireGuard(config.WireGuardTunnels)...)
+	result.Steps = append(result.Steps, planIPv6(config.IPv6)...)
+	result.Steps = append(result.Steps, planUplinks(config.Uplinks)...)
+	result.Steps = append(result.Steps, planRouting(config.WANGroups, config.RoutingPolicies)...)
+	result.Steps = append(result.Steps, planQoS(config.QoSPolicies)...)
+	result.Steps = append(result.Steps, planTrafficRules(config.TrafficRules)...)
 	return result
 }
 
@@ -60,25 +66,27 @@ func validate(config domain.ConfigSnapshot) []Diagnostic {
 	for _, item := range config.Interfaces {
 		byID[item.ID] = item
 		if item.Purpose == domain.PurposeWAN {
-			if wan != nil {
-				diagnostics = append(diagnostics, errorAt("interfaces", "multiple_wan", "MVP supports exactly one WAN interface"))
+			if wan == nil {
+				candidate := item
+				wan = &candidate
 			}
-			wan = &item
 			if item.IPv4.Method == domain.IPv4Static {
 				validateStaticWAN(&diagnostics, item)
 			}
 		}
 	}
 	if wan == nil {
-		diagnostics = append(diagnostics, errorAt("interfaces", "wan_required", "configure exactly one managed WAN interface"))
+		diagnostics = append(diagnostics, errorAt("interfaces", "wan_required", "configure at least one managed WAN interface"))
 	}
-	if !bridgeName.MatchString(config.LAN.BridgeName) {
+	if len(config.Segments) > 0 {
+		diagnostics = append(diagnostics, validateSegments(config, byID, wan)...)
+	} else if !bridgeName.MatchString(config.LAN.BridgeName) {
 		diagnostics = append(diagnostics, errorAt("lan.bridgeName", "invalid_bridge_name", "bridge name must be 1-15 letters, digits, dots, underscores, or hyphens"))
 	}
 	lanPrefix, err := netip.ParsePrefix(config.LAN.CIDR)
-	if err != nil || !lanPrefix.Addr().Is4() {
+	if len(config.Segments) == 0 && (err != nil || !lanPrefix.Addr().Is4()) {
 		diagnostics = append(diagnostics, errorAt("lan.cidr", "invalid_lan_cidr", "LAN CIDR must be a valid IPv4 address with prefix"))
-	} else {
+	} else if len(config.Segments) == 0 {
 		if lanPrefix.Bits() > 30 {
 			diagnostics = append(diagnostics, errorAt("lan.cidr", "lan_too_small", "LAN prefix must provide client addresses"))
 		}
@@ -92,6 +100,9 @@ func validate(config domain.ConfigSnapshot) []Diagnostic {
 	}
 	seen := map[string]bool{}
 	for _, id := range config.LAN.PortInterfaceIDs {
+		if len(config.Segments) > 0 {
+			break
+		}
 		if seen[id] {
 			diagnostics = append(diagnostics, errorAt("lan.portInterfaceIds", "duplicate_bridge_port", "a bridge port may only occur once"))
 			continue
@@ -113,6 +124,9 @@ func validate(config domain.ConfigSnapshot) []Diagnostic {
 		diagnostics = append(diagnostics, Diagnostic{Severity: SeverityWarning, Code: "no_bridge_ports", Path: "lan.portInterfaceIds", Message: "LAN bridge currently has no physical ports"})
 	}
 	validatePortForwards(&diagnostics, config)
+	diagnostics = append(diagnostics, validateTrafficRules(config)...)
+	diagnostics = append(diagnostics, validateRouting(config)...)
+	diagnostics = append(diagnostics, validateQoS(config)...)
 	return diagnostics
 }
 
@@ -159,6 +173,9 @@ func validateDHCP(diagnostics *[]Diagnostic, dhcp domain.DHCPConfig, lan netip.P
 }
 
 func plan(config domain.ConfigSnapshot) []PlanStep {
+	if len(config.Segments) > 0 {
+		return planSegments(config)
+	}
 	portIDs := append([]string(nil), config.LAN.PortInterfaceIDs...)
 	sort.Strings(portIDs)
 	steps := []PlanStep{

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const tableList = `{"nftables":[{"metainfo":{"version":"1"}},{"table":{"family":"inet","name":"routeforge_filter"}},{"table":{"family":"ip","name":"routeforge_nat"}},{"table":{"family":"ip","name":"docker"}}]}`
+const tableList = `{"nftables":[{"metainfo":{"version":"1"}},{"table":{"family":"inet","name":"routeforge_filter"}},{"table":{"family":"ip","name":"routeforge_nat"}},{"table":{"family":"inet","name":"routeforge_policy"}},{"table":{"family":"ip","name":"docker"}}]}`
 
 type participantRunner struct {
 	loadedScripts []string
@@ -22,6 +22,8 @@ func (r *participantRunner) Run(_ context.Context, name string, args ...string) 
 		return []byte("table inet routeforge_filter { }\n"), nil
 	case "list table ip routeforge_nat":
 		return []byte("table ip routeforge_nat { }\n"), nil
+	case "list table inet routeforge_policy":
+		return []byte("table inet routeforge_policy { }\n"), nil
 	}
 	if len(args) >= 2 && args[len(args)-2] == "-f" {
 		content, err := os.ReadFile(args[len(args)-1])
@@ -35,7 +37,7 @@ func (r *participantRunner) Run(_ context.Context, name string, args ...string) 
 
 func TestParticipantSnapshotsHealthChecksAndRestoresOwnedTables(t *testing.T) {
 	runner := &participantRunner{}
-	participant := NewParticipant(runner, t.TempDir(), "table inet routeforge_filter {}\ntable ip routeforge_nat {}\n")
+	participant := NewParticipant(runner, t.TempDir(), "table inet routeforge_filter {}\ntable ip routeforge_nat {}\ntable inet routeforge_policy {}\n")
 	snapshot, err := participant.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

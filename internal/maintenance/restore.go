@@ -15,6 +15,7 @@ type RestoreOptions struct {
 	Backup               string
 	BackupDirectory      string
 	AcknowledgeStateOnly bool
+	SecretKeyID          string
 }
 
 type RestoreResult struct {
@@ -59,6 +60,11 @@ func restore(ctx context.Context, options RestoreOptions, rename func(string, st
 		return result, err
 	}
 	defer removeStage(stage)
+	for _, keyID := range manifest.SecretKeyIDs {
+		if options.SecretKeyID == "" || options.SecretKeyID != keyID {
+			return result, fmt.Errorf("backup requires network secret key %s", keyID)
+		}
+	}
 	previousGeneration := int64(0)
 	if exists {
 		metadata, err := inspectRestoreTarget(ctx, options.Database)

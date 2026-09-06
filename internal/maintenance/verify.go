@@ -75,7 +75,7 @@ func stageBackup(ctx context.Context, path, directory string) (stage string, man
 	if err != nil {
 		return "", Manifest{}, err
 	}
-	if actual.SchemaVersion != manifest.SchemaVersion || actual.Generation != manifest.Generation || !reflect.DeepEqual(actual.Tables, manifest.Tables) {
+	if actual.SchemaVersion != manifest.SchemaVersion || actual.Generation != manifest.Generation || !reflect.DeepEqual(actual.Tables, manifest.Tables) || !reflect.DeepEqual(actual.SecretKeyIDs, manifest.SecretKeyIDs) {
 		return "", Manifest{}, fmt.Errorf("backup metadata does not match manifest")
 	}
 	return created, manifest, nil

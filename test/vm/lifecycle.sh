@@ -27,7 +27,7 @@ if [[ "$phase" == prepare ]]; then
   [[ "$(systemctl is-enabled routeforge.service || true)" == disabled ]] || die "Installation unexpectedly enabled RouteForge."
   require_version "$old_version"
   [[ "$(stat -c '%u:%a' "$token")" == 0:600 ]] || die "Insecure bootstrap token."
-  printf '\n# M5.3 administrator conffile preservation fixture\n' >> "$configuration"
+  printf '\n# RouteForge administrator conffile preservation fixture\n' >> "$configuration"
   sha256sum "$token" "$configuration" > "$lab/configuration.sha256"
   service_action start
   probe_web

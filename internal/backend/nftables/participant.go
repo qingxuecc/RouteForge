@@ -14,6 +14,7 @@ const participantName = "nftables"
 var ownedTables = []tableRef{
 	{Family: "inet", Name: "routeforge_filter"},
 	{Family: "ip", Name: "routeforge_nat"},
+	{Family: "inet", Name: "routeforge_policy"},
 }
 
 type Participant struct {

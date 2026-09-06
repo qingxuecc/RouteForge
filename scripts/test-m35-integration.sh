@@ -17,7 +17,7 @@ export PATH="/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 required=(dbus-daemon NetworkManager nmcli ip nft dnsmasq sysctl mount)
 for executable in "${required[@]}"; do
   if ! command -v "$executable" >/dev/null 2>&1; then
-    echo "M3.5 integration dependency is missing: $executable" >&2
+    echo "Network transaction integration dependency is missing: $executable" >&2
     exit 1
   fi
 done

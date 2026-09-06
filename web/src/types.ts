@@ -1,4 +1,4 @@
-export type InterfacePurpose = 'unassigned' | 'wan' | 'lan_bridge_port'
+export type InterfacePurpose = 'unassigned' | 'wan' | 'lan_bridge_port' | 'segment_port'
 export type IPv4Method = 'dhcp' | 'static' | 'none'
 
 export interface IPv4Config {
@@ -50,6 +50,17 @@ export interface SessionResponse {
   expiresAt: string
 }
 
+export interface SetupStatusResponse {
+  initialized: boolean
+  setupAllowed: boolean
+}
+
+export interface AdminAccountResponse {
+  username: string
+  createdAt?: string
+  updatedAt?: string
+}
+
 export interface DockerInventory {
   available: boolean
   diagnostic?: string
@@ -72,7 +83,7 @@ export interface DockerNetwork {
   ipv4Gateways: string[]
 }
 
-export type ZoneID = 'lan' | 'docker' | 'wan'
+export type ZoneID = 'lan' | 'guest' | 'docker' | 'wan' | 'vpn'
 export type ZoneAction = 'accept' | 'drop'
 
 export interface ZoneOverview {
@@ -131,6 +142,36 @@ export interface PortForwardsResponse {
   items: PortForward[]
 }
 
+export type TrafficRuleFamily = 'any' | 'ipv4' | 'ipv6'
+export type TrafficRuleProtocol = 'any' | 'tcp' | 'udp' | 'icmp'
+export type TrafficRuleAction = 'accept' | 'drop' | 'reject'
+
+export interface TrafficRuleRequest {
+  name: string
+  enabled: boolean
+  priority: number
+  family: TrafficRuleFamily
+  protocol: TrafficRuleProtocol
+  sourceZone: ZoneID
+  sourceCidr: string
+  sourcePort: number
+  destinationZone: ZoneID | 'device'
+  destinationCidr: string
+  destinationPort: number
+  action: TrafficRuleAction
+}
+
+export interface TrafficRule extends TrafficRuleRequest {
+  id: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TrafficRulesResponse {
+  generation: number
+  items: TrafficRule[]
+}
+
 export interface ManageRequest {
   displayName: string
   purpose: InterfacePurpose
@@ -164,6 +205,70 @@ export interface NetworkSettingsResponse extends NetworkSettings {
   generation: number
 }
 
+export type SegmentKind = 'lan' | 'guest'
+export type AttachmentMode = 'access' | 'tagged'
+
+export interface SegmentAttachment {
+  interfaceId: string
+  mode: AttachmentMode
+  vlanId?: number
+}
+
+export interface NetworkSegment {
+  id: string
+  name: string
+  kind: SegmentKind
+  bridgeName: string
+  ipv4Cidr: string
+  dhcp: DHCPConfig
+  attachments: SegmentAttachment[]
+}
+
+export interface NetworkSegmentsResponse {
+  generation: number
+  items: NetworkSegment[]
+}
+
+export type WireGuardMode = 'remote_access' | 'site_to_site'
+
+export interface WireGuardPeer {
+  id: string
+  name: string
+  publicKey: string
+  allowedIps: string[]
+  endpoint?: string
+  persistentKeepalive?: number
+  presharedKeyConfigured: boolean
+}
+
+export interface WireGuardTunnel {
+  id: string
+  name: string
+  mode: WireGuardMode
+  interfaceName: string
+  addresses: string[]
+  listenPort: number
+  publicKey: string
+  privateKeyConfigured: boolean
+  allowedZones: ZoneID[]
+  peers: WireGuardPeer[]
+}
+
+export interface WireGuardPeerRequest extends Omit<WireGuardPeer, 'presharedKeyConfigured'> { presharedKey?: string }
+export interface WireGuardTunnelRequest extends Omit<WireGuardTunnel, 'publicKey' | 'privateKeyConfigured' | 'peers'> {
+  privateKey?: string
+  peers: WireGuardPeerRequest[]
+}
+export interface WireGuardTunnelsResponse { generation: number; items: WireGuardTunnel[] }
+
+export type IPv6WANMode = 'disabled' | 'dhcpv6_pd' | 'static'
+export type IPv6SegmentMode = 'disabled' | 'delegated' | 'static'
+export type IPv6AddressMode = 'slaac' | 'stateless_dhcpv6' | 'stateful_dhcpv6'
+export interface IPv6Config {
+  wan: { mode: IPv6WANMode; prefixHint?: string; staticPrefix?: string }
+  segments: { segmentId: string; mode: IPv6SegmentMode; subnetId: number; staticPrefix?: string; addressMode: IPv6AddressMode; rdnss: string[] }[]
+}
+
 export interface PlanDiagnostic { severity: 'error' | 'warning'; code: string; path: string; message: string }
 export interface PlanStep { id: string; kind: string; summary: string; risk: string; resourceIds: string[]; reversible: boolean }
 export interface ValidationResult { valid: boolean; diagnostics: PlanDiagnostic[]; steps: PlanStep[] }
@@ -180,4 +285,20 @@ export interface ChangeSet {
   createdAt: string
   confirmationDeadline?: string
   failure?: string
+}
+
+export interface AuditEvent {
+  id: string
+  createdAt: string
+  actor: string
+  source: string
+  requestId: string
+  action: string
+  objectType: string
+  objectId: string
+  changeSetId?: string
+  beforeGeneration?: number
+  afterGeneration?: number
+  result: string
+  details?: unknown
 }

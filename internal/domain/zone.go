@@ -6,6 +6,8 @@ const (
 	ZoneLAN    ZoneID = "lan"
 	ZoneDocker ZoneID = "docker"
 	ZoneWAN    ZoneID = "wan"
+	ZoneGuest  ZoneID = "guest"
+	ZoneVPN    ZoneID = "vpn"
 )
 
 type ZoneInputPolicy string
@@ -71,9 +73,15 @@ func DefaultZoneForwardPolicies() []ZoneForwardPolicy {
 	return []ZoneForwardPolicy{
 		{Source: ZoneLAN, Destination: ZoneWAN, Action: ZoneActionAccept, Reason: "LAN clients may reach the WAN"},
 		{Source: ZoneLAN, Destination: ZoneDocker, Action: ZoneActionAccept, Reason: "LAN clients may reach Docker services"},
+		{Source: ZoneGuest, Destination: ZoneWAN, Action: ZoneActionAccept, Reason: "Guest clients may reach only the WAN"},
 		{Source: ZoneDocker, Destination: ZoneWAN, Action: ZoneActionAccept, Reason: "containers may reach the WAN"},
 		{Source: ZoneDocker, Destination: ZoneLAN, Action: ZoneActionDrop, Reason: "containers cannot initiate connections to LAN clients"},
+		{Source: ZoneGuest, Destination: ZoneLAN, Action: ZoneActionDrop, Reason: "Guest clients cannot reach LAN clients"},
+		{Source: ZoneGuest, Destination: ZoneDocker, Action: ZoneActionDrop, Reason: "Guest clients cannot reach Docker services"},
+		{Source: ZoneLAN, Destination: ZoneGuest, Action: ZoneActionDrop, Reason: "LAN clients do not initiate connections to Guest clients by default"},
+		{Source: ZoneDocker, Destination: ZoneGuest, Action: ZoneActionDrop, Reason: "containers cannot initiate connections to Guest clients"},
 		{Source: ZoneWAN, Destination: ZoneLAN, Action: ZoneActionDrop, Reason: "unsolicited WAN traffic cannot reach LAN clients"},
+		{Source: ZoneWAN, Destination: ZoneGuest, Action: ZoneActionDrop, Reason: "unsolicited WAN traffic cannot reach Guest clients"},
 		{Source: ZoneWAN, Destination: ZoneDocker, Action: ZoneActionDrop, Reason: "Docker published ports require an explicit RouteForge port forward"},
 	}
 }

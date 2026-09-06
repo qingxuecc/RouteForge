@@ -4,7 +4,7 @@ RouteForge 是一个面向标准 Linux 网络组件的路由器控制平面。�
 
 M5 已完成：M5.1、M5.2 提供 Debian 实验包、systemd unit、冷升级保护、带校验清单的离线备份恢复、版本化迁移和降级拒绝；M5.4 提供 Beta 发布所需的签名、SPDX SBOM、许可证和安全审查。
 
-M5.3 已完成只读安装前预检、兼容矩阵和部署边界说明；完整 Debian VM 生命周期演练不作为当前版本的验收要求。两阶段脚本仅保留为可选实验工具。
+M5.3 已完成只读安装前预检、兼容矩阵和部署边界说明；完整 Debian VM 生命周期演练不作为当前版本的验收要求。第二阶段 M6–M14 已完成代码与本地自动化测试闭环：账户认证与模块化双主题前端、VLAN/Guest、WireGuard、IPv6 PD/RA、PPPoE、Multi-WAN/策略路由、QoS/CAKE，以及内存型性能监控均接入 ChangeSet、审计和恢复边界。正式 RC 仍需在具备相应内核组件的专用 Linux 环境完成真实网络 namespace 验证，并通过在线漏洞扫描和正式密钥签名。
 
 接口纳管和网络设置仍只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。只有认证管理会话显式调用 ChangeSet `apply` 端点，才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl，并进入默认 60 秒确认窗口。确认仅能由发起应用的会话完成；会话中断、确认超时或主动回滚都会恢复持久化快照。
 
@@ -16,9 +16,7 @@ M5.3 已完成只读安装前预检、兼容矩阵和部署边界说明；完整
 
 ```bash
 ./scripts/build.sh
-umask 077
-openssl rand -base64 32 > routeforge-admin.token
-./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
+./build/routeforged -listen 127.0.0.1:8080 -database routeforge.db -secret-key ./routeforge-secret.key
 ```
 
 浏览器访问 `http://127.0.0.1:8080/` 即可使用 Web UI，API 仍位于同源 `/api/v1`。构建产物：
@@ -31,9 +29,9 @@ build/routeforge-linux-amd64.sha256
 
 工具不在 `PATH` 时可指定 `GO_BIN` 和 `NPM_BIN`；已执行过 `npm ci` 时可用 `SKIP_NPM_CI=1`。`GOOS`、`GOARCH` 和 `OUTPUT_DIR` 可覆盖目标平台与输出目录。
 
-首次打开 Web UI 时输入令牌文件中的值。服务只保存会话令牌和 CSRF 令牌的 SHA-256 摘要；Web UI 会在打开期间保活短期会话。`-session-ttl` 可调整失联判定，默认 20 秒。监听非回环地址时必须由 HTTPS 反向代理保护并传入 `-secure-cookies`，否则服务拒绝启动。
+首次打开 Web UI 时从 `-setup-trusted-cidrs`（默认仅 loopback）创建唯一管理员。密码以 Argon2id 摘要保存；会话默认 30 分钟空闲、12 小时绝对期限，并保留 HttpOnly cookie、CSRF 与 ChangeSet 会话绑定。监听非回环地址时必须由 HTTPS 反向代理保护并传入 `-secure-cookies`，否则服务拒绝启动。
 
-守护进程可通过 `-confirmation-timeout` 和 `-rollback-check-interval` 调整确认窗口与超时检查周期；测试或非标准系统布局可通过 `-networkmanager-connections`、`-sysctl-drop-in`、`-dnsmasq-include` 和 `-temporary-directory` 覆盖后端路径。
+守护进程可通过 `-confirmation-timeout` 和 `-rollback-check-interval` 调整确认窗口与超时检查周期；`-metrics-listen` 默认在 `127.0.0.1:9090` 单独提供 Prometheus 指标，非回环地址会被拒绝。测试或非标准系统布局可通过 `-networkmanager-connections`、`-sysctl-drop-in`、`-dnsmasq-include` 和 `-temporary-directory` 覆盖后端路径。
 
 Docker 发现默认只读访问 `/var/run/docker.sock`，可通过 `-docker-socket` 和 `-docker-timeout` 覆盖。Docker 未安装或 socket 不可访问时，API 返回可观察的不可用状态，不会尝试启动或修改 Docker。应用 ChangeSet 时，当前发现到的 Docker bridge 会加入只读 Docker Zone：LAN→Docker 与 Docker→WAN 默认允许，WAN→Docker 和 Docker→LAN 默认拒绝；RouteForge 仍只替换自己的两张 nftables 表。
 
@@ -50,7 +48,7 @@ PortForward 草稿显式声明 WAN UUID、TCP/UDP 外部端口、LAN/Docker 目�
 普通 `go run` 不嵌入生成文件，后端与 Vite 分开启动：
 
 ```bash
-go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db -admin-token-file routeforge-admin.token
+go run ./cmd/routeforged -listen 127.0.0.1:8080 -database routeforge.db -secret-key ./routeforge-secret.key
 ```
 
 ## 启动前端
@@ -81,6 +79,7 @@ routeforged -version
 sudo routeforged preflight -json
 sudo routeforged maintenance check
 sudo routeforged maintenance backup
+sudo routeforged maintenance rotate-secret-key -new-secret-key /etc/routeforge/secret.next.key
 ```
 
 M5.2 新增 `maintenance verify -backup <备份.db>` 和 `maintenance restore -backup <备份.db> -acknowledge-state-only`。恢复要求停机、可信备份及相邻 `.db.json` 清单，自动保留原库备份、注销旧会话并使旧待执行计划失效；只恢复 SQLite，不覆盖宿主网络。操作步骤与失败/降级边界见 [备份恢复指南](packaging/BACKUP_RESTORE.md)，安装和卸载见 [安装指南](packaging/INSTALL.md)。
@@ -91,11 +90,13 @@ M5.4 Beta 发布入口为 `scripts/release.sh`，需要发布机外部注入的 
 
 ## 已提供的 API
 
-除 `POST /api/v1/session` 外，所有 API 都要求有效管理会话；浏览器写请求还必须带双提交 CSRF token。
+除初始化状态、首次设置和登录外，所有 API 都要求有效管理会话；浏览器写请求还必须带双提交 CSRF token。
 
-- `POST /api/v1/session`（用管理员启动令牌建立短期会话）
+- `GET /api/v1/setup/status`、`POST /api/v1/setup`（可信来源首次创建唯一管理员）
+- `POST /api/v1/session`（用户名/密码登录；失败频率受限）
 - `POST /api/v1/session/keepalive`
 - `DELETE /api/v1/session`
+- `PUT /api/v1/account/password`
 - `GET /api/v1/status`
 - `GET /api/v1/config`
 - `GET /api/v1/interfaces`
@@ -103,9 +104,19 @@ M5.4 Beta 发布入口为 `scripts/release.sh`，需要发布机外部注入的 
 - `GET /api/v1/zones`（LAN/Docker/WAN 成员、有效转发矩阵和 nftables 所有权边界）
 - `GET/POST /api/v1/port-forwards`（`POST` 需要 `If-Match`）
 - `PUT/DELETE /api/v1/port-forwards/{id}`（需要 `If-Match`）
+- `GET/POST /api/v1/firewall/rules`（列出或创建通信规则，`POST` 需要 `If-Match`）
+- `PUT/DELETE /api/v1/firewall/rules/{id}`（更新或删除通信规则，需要 `If-Match`）
 - `POST /api/v1/interfaces/{observedID}/manage`（需要 `If-Match`）
 - `POST /api/v1/interfaces/{id}/unmanage`（需要 `If-Match`）
 - `GET/PUT /api/v1/network/settings`（`PUT` 需要 `If-Match`）
+- `GET/POST /api/v1/network/segments`、`PUT/DELETE /api/v1/network/segments/{id}`（LAN/VLAN/Guest 草稿）
+- `GET/POST /api/v1/wireguard/tunnels`、`PUT/DELETE /api/v1/wireguard/tunnels/{id}`
+- `POST /api/v1/wireguard/tunnels/{id}/clients`（只返回一次含客户端私钥的配置，`no-store`）
+- `GET/PUT /api/v1/network/ipv6`（IPv6 PD/静态前缀与网段 RA/DHCPv6）
+- `GET/POST/PUT/DELETE /api/v1/uplinks...`（Ethernet/PPPoE；密码只写不读）
+- `GET/POST/PUT/DELETE /api/v1/routing/wan-groups...`、`/api/v1/routing/policies...`
+- `GET/POST/PUT/DELETE /api/v1/qos/policies...`（每 WAN CAKE/IFB 策略）
+- `GET /api/v1/metrics/history`、`GET /api/v1/metrics/stream`（认证历史与 SSE）
 - `POST /api/v1/changesets/validate`
 - `POST /api/v1/changesets`（冻结校验通过的配置与计划，需 `If-Match`；计划含 warning 时请求体须显式确认）
 - `GET /api/v1/changesets/{id}`

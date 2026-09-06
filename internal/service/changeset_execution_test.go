@@ -135,7 +135,7 @@ func TestChangeSetConfirmationIsBoundToApplyingSession(t *testing.T) {
 	now := time.Now().UTC()
 	if err := repository.CreateManagementSession(context.Background(), domain.ManagementSession{
 		ID: "session-a", TokenHash: "token-hash-a", CSRFHash: "csrf-hash-a", Actor: "admin", Source: "local",
-		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Minute),
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Minute), AbsoluteExpiresAt: now.Add(12 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}

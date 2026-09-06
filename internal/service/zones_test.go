@@ -36,14 +36,14 @@ func TestZoneServiceBuildsBuiltinZonesAndDefaultDenyMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.Generation != 9 || len(overview.Zones) != 3 || len(overview.ForwardPolicies) != 6 {
+	if overview.Generation != 9 || len(overview.Zones) != 4 || len(overview.ForwardPolicies) != 12 {
 		t.Fatalf("overview = %#v", overview)
 	}
-	if len(overview.Zones[1].Members) != 1 || overview.Zones[1].Members[0].InterfaceName != "br-0123456789ab" {
-		t.Fatalf("Docker zone = %#v", overview.Zones[1])
+	if len(overview.Zones[2].Members) != 1 || overview.Zones[2].Members[0].InterfaceName != "br-0123456789ab" {
+		t.Fatalf("Docker zone = %#v", overview.Zones[2])
 	}
-	if len(overview.Zones[2].Members) != 1 || overview.Zones[2].Members[0].InterfaceName != "enp1s0" {
-		t.Fatalf("WAN zone = %#v", overview.Zones[2])
+	if len(overview.Zones[3].Members) != 1 || overview.Zones[3].Members[0].InterfaceName != "enp1s0" {
+		t.Fatalf("WAN zone = %#v", overview.Zones[3])
 	}
 	assertZonePolicy(t, overview.ForwardPolicies, domain.ZoneWAN, domain.ZoneDocker, domain.ZoneActionDrop)
 	assertZonePolicy(t, overview.ForwardPolicies, domain.ZoneDocker, domain.ZoneLAN, domain.ZoneActionDrop)
@@ -63,8 +63,8 @@ func TestZoneServiceDoesNotUseMembersFromUnavailableDockerInventory(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.DockerAvailable || len(overview.Zones[1].Members) != 0 {
-		t.Fatalf("Docker zone = %#v", overview.Zones[1])
+	if overview.DockerAvailable || len(overview.Zones[2].Members) != 0 {
+		t.Fatalf("Docker zone = %#v", overview.Zones[2])
 	}
 }
 

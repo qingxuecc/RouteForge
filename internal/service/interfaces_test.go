@@ -67,10 +67,29 @@ func TestManageRejectsLoopback(t *testing.T) {
 	}
 }
 
+func TestListRepresentsUnavailableActionsAsEmptyArray(t *testing.T) {
+	service := NewInterfaceService(&fakeRepository{}, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:lo", IfName: "lo", IsLoopback: true}}})
+	_, views, err := service.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 || views[0].AllowedActions == nil || len(views[0].AllowedActions) != 0 {
+		t.Fatalf("allowed actions = %#v, want a non-nil empty slice", views[0].AllowedActions)
+	}
+}
+
 func TestManageRejectsWANWithoutIPv4(t *testing.T) {
 	service := NewInterfaceService(&fakeRepository{}, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:wan0", IfName: "wan0", MAC: "02:00:00:00:00:01"}}})
 	_, _, err := service.Manage(context.Background(), 0, "ifname:wan0", domain.InterfaceConfigRequest{DisplayName: "Uplink", Purpose: domain.PurposeWAN, IPv4: domain.IPv4Config{Method: domain.IPv4None}})
 	if err == nil {
 		t.Fatal("expected WAN without IPv4 to be rejected")
+	}
+}
+
+func TestUnmanageRejectsInterfaceReferencedByUplink(t *testing.T) {
+	repository := &fakeRepository{snapshot: domain.ConfigSnapshot{Generation: 2, Uplinks: []domain.Uplink{{ID: "primary", InterfaceID: "wan-port"}}}}
+	service := NewInterfaceService(repository, fakeDiscoverer{})
+	if _, err := service.Unmanage(context.Background(), 2, "wan-port"); err == nil {
+		t.Fatal("referenced WAN interface was unmanaged")
 	}
 }

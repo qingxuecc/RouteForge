@@ -6,9 +6,9 @@
 
 一次备份由两个不可拆开的文件组成：`before-upgrade-<随机值>.db` 和同名 `.db.json` 清单。二者均为 0600，备份目录必须为 0700，拒绝符号链接目录。清单最后写入并同步；缺少清单的数据库不被视为完整备份。
 
-清单格式版本为 1，记录应用标识、`sqlite-state-only` 范围、UTC 时间、schema 版本、generation、文件字节数、SHA-256、八张应用表的行数和排除资源。八张表包括配置版本、接口、网络设置、端口转发、ChangeSet、快照、管理会话和审计；数据库中的历史快照只是记录，不会直接执行。
+清单格式版本为 1，记录应用标识、`sqlite-state-only` 范围、UTC 时间、schema 版本、generation、文件字节数、SHA-256、当前 schema 应用表行数、秘密主密钥 ID 和排除资源。历史 schema 按当时表集合验证；数据库中的历史快照只是记录，不会直接执行。
 
-不包含、也不恢复：实际 NetworkManager profiles、nftables 规则、dnsmasq/sysctl 文件与运行态、Docker 资源、bootstrap token、systemd unit 和 `/etc/default/routeforge`。恢复后这些资源保持原样，数据库中的期望配置可能与实际网络不同。
+不包含、也不恢复：实际 NetworkManager profiles、nftables 规则、dnsmasq/sysctl 文件与运行态、Docker 资源、`/etc/routeforge/secret.key`、旧 bootstrap token、systemd unit 和 `/etc/default/routeforge`。清单记录所需主密钥 ID；包含加密网络秘密的备份在密钥缺失或不匹配时拒绝恢复。
 
 ## 备份与校验
 
@@ -25,7 +25,7 @@ sudo routeforged maintenance verify -backup /var/lib/routeforge/backups/before-u
 
 备份使用 SQLite `VACUUM INTO`，包括已提交的 WAL 数据。不要用普通文件复制命令复制运行中的 `.db` 充当备份。清单校验会在私有临时副本上检查摘要、大小、schema、generation、表行数、数据库完整性、外键和 ChangeSet 安全状态，不会迁移输入文件。缺失/未知清单、内容不匹配、宽松权限、符号链接或伴随的 `-wal`/`-shm`/`-journal` 均被拒绝；这些附属文件不在摘要覆盖范围内。
 
-M5.1 产生的无清单备份不能直接恢复；保留原件，不要手写清单绕过校验。应使用 M5.2 工具针对仍可维护的原数据库重新生成完整备份。格式 1 接受具备上述八张应用表的 M4/M5.1 未版本化 schema 0 和当前 schema 1；更早或不完整的数据库不在离线恢复承诺范围内。
+早期产生的无清单备份不能直接恢复；保留原件，不要手写清单绕过校验。应使用仍可维护原数据库的旧版本工具重新生成完整备份。格式 1 接受未版本化 schema 0，并可由当前程序逐版本迁移至 schema 9；更早或不完整的数据库不在离线恢复承诺范围内。
 
 ## 显式恢复
 
@@ -49,13 +49,25 @@ sudo routeforged maintenance check
 5. 如目标存在，自动为当前状态生成新的数据库和清单，绝不覆盖原备份。由 SQLite checkpoint WAL 并切换独立数据库模式，确保旧日志不会应用到新库。
 6. 同目录原子替换并同步目录。替换前失败时保留原库的逻辑状态；失败可能留下可用的安全备份，WAL 存储形式也可能已整理。替换成功但目录同步失败时会明确报告“已安装、持久性未确认”，不要假定仍是旧库。
 
-恢复不会启动服务或执行任何主机网络命令。确认维护结果后，管理员可显式启动服务、使用原 bootstrap token 重新登录，检查接口 MAC/拓扑/端口冲突与实际运行态，并重新创建、预览、应用和确认新的 ChangeSet。**启动本身不会自动把恢复的期望配置重新应用到主机。**
+恢复不会启动服务或执行任何主机网络命令。确认维护结果后，管理员可显式启动服务、使用管理员用户名/密码重新登录，检查接口 MAC/拓扑/端口冲突与实际运行态，并重新创建、预览、应用和确认新的 ChangeSet。**启动本身不会自动把恢复的期望配置重新应用到主机。**
 
 正常失败会清理临时副本；进程被强制终止或断电可能留下 `.routeforge-restore-*`、未完成备份或清单。不要启动这些文件、不要删除 `.lock` 强行解锁；先确认没有维护进程，保留证据并核对正式数据库及备份。原子替换和同步机制不等于已经完成真实断电/磁盘故障实验。
 
 ## 迁移与降级边界
 
-`PRAGMA user_version` 是 schema 账本。当前版本 1；无版本旧库按版本 0 导入。迁移按顺序在同一事务内执行 DDL、种子数据和版本更新；失败时全部回滚。正常启动会迁移，检查/备份不会迁移，restore 只迁移待安装副本。
+`PRAGMA user_version` 是 schema 账本。当前版本 8；无版本旧库按版本 0 导入。迁移按顺序在同一事务内执行 DDL、种子数据和版本更新；失败时全部回滚。正常启动会迁移，检查/备份不会迁移，restore 只迁移待安装副本。
+
+## 网络秘密轮换
+
+停止服务并先生成已验证备份，再把 WireGuard/PPPoE 密文轮换到一个不存在的新密钥路径：
+
+```sh
+sudo routeforged maintenance rotate-secret-key \
+  -secret-key /etc/routeforge/secret.key \
+  -new-secret-key /etc/routeforge/secret.next.key
+```
+
+命令持有与 daemon 相同的排他锁，在单一数据库事务中重加密全部秘密。成功后先把服务的 `-secret-key` 指向新文件再启动；完成备份和恢复演练前保留旧密钥。新路径已存在、当前密钥不匹配、活动 ChangeSet 或任意重加密失败都会阻断，失败时不会保留新密钥文件。
 
 M5.2 及以后的二进制在迁移前拒绝高于自身支持范围或负数的 schema。新版 Debian 脚本在 `preinst`、`prerm upgrade` 和 `failed-upgrade` 路径拒绝较低包版本，避免 dpkg 错误恢复分支绕过检查。同版本重装允许；不提供强制降级开关。
 

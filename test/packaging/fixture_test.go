@@ -52,15 +52,6 @@ func (l *packageLab) command(name string, args ...string) string {
 	return string(output)
 }
 
-func (l *packageLab) token() string {
-	l.t.Helper()
-	content, err := os.ReadFile(l.path("etc/routeforge/admin.token"))
-	if err != nil {
-		l.t.Fatal(err)
-	}
-	return string(content)
-}
-
 func (l *packageLab) requireExists(paths ...string) {
 	l.t.Helper()
 	for _, path := range paths {

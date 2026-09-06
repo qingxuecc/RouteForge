@@ -2,9 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,11 +14,24 @@ import (
 )
 
 func (s *Server) createSession(c *gin.Context) {
-	bootstrapToken := strings.TrimSpace(strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer "))
-	session, credentials, err := s.sessions.Create(c.Request.Context(), bootstrapToken, remoteSource(c.Request.RemoteAddr))
+	var request struct {
+		Username string `json:"username" binding:"required"`
+		Password string `json:"password" binding:"required"`
+	}
+	if err := bindJSON(c, &request); err != nil {
+		writeError(c, http.StatusBadRequest, "invalid_request", "username and password are required")
+		return
+	}
+	source := s.clientSource(c)
+	session, credentials, err := s.sessions.Create(c.Request.Context(), request.Username, request.Password, source)
 	if err != nil {
-		s.recordSessionAudit(c, "session.create", "anonymous", "failure", map[string]any{"error": err.Error()})
-		writeError(c, http.StatusUnauthorized, "invalid_bootstrap_token", "the admin bootstrap token is invalid")
+		s.recordSessionAudit(c, "session.create", "anonymous", "failure", map[string]any{"reason": "invalid_credentials"})
+		if errors.Is(err, security.ErrRateLimited) {
+			c.Header("Retry-After", "900")
+			writeError(c, http.StatusTooManyRequests, "login_rate_limited", "too many failed login attempts; try again later")
+			return
+		}
+		writeError(c, http.StatusUnauthorized, "invalid_credentials", "the username or password is invalid")
 		return
 	}
 	s.setSessionCookies(c, credentials)
@@ -103,7 +116,11 @@ func (s *Server) recordSessionAudit(c *gin.Context, action, actor, result string
 	}
 	raw, _ := json.Marshal(details)
 	s.audit.Record(c.Request.Context(), domain.AuditEvent{
-		Actor: actor, Source: remoteSource(c.Request.RemoteAddr), RequestID: c.GetString(requestIDKey),
+		Actor: actor, Source: s.clientSource(c), RequestID: c.GetString(requestIDKey),
 		Action: action, ObjectType: "session", ObjectID: "management", Result: result, Details: raw,
 	})
+}
+
+func (s *Server) clientSource(c *gin.Context) string {
+	return s.sourcePolicy.Resolve(c.Request.RemoteAddr, c.GetHeader("X-Forwarded-For"))
 }

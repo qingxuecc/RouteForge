@@ -15,6 +15,9 @@ var ErrChangeSetStateConflict = errors.New("changeset state conflict")
 var ErrActiveChangeSet = errors.New("another changeset is active")
 var ErrConfirmationExpired = errors.New("changeset confirmation deadline expired")
 var ErrSessionMismatch = errors.New("changeset belongs to another management session")
+var ErrAlreadyInitialized = errors.New("administrator account is already initialized")
+var ErrCredentialConflict = errors.New("administrator credentials changed concurrently")
+var ErrDefaultSegment = errors.New("the default LAN segment cannot be deleted")
 
 type SQLiteRepository struct{ db *gorm.DB }
 

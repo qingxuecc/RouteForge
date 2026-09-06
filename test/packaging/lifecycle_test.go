@@ -44,14 +44,15 @@ func TestDebianPackageLifecycle(t *testing.T) {
 	if got := lab.command(lab.binary(), "-version"); !strings.Contains(got, "0.5.0~test1") {
 		t.Fatal(got)
 	}
-	token := lab.token()
-	if info, err := os.Stat(lab.path("etc/routeforge/admin.token")); err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("token permission %v", err)
-	}
+	lab.requireAbsent("etc/routeforge/admin.token")
 	lab.validateUnit()
 	lab.requireAbsent("etc/systemd/system/multi-user.target.wants/routeforge.service")
 	lab.command("systemctl", "--root="+lab.root, "enable", "routeforge.service")
 	stop := lab.startAndProbe()
+	legacyToken := "legacy-bootstrap-token-with-at-least-32-characters\n"
+	if err := os.WriteFile(lab.path("etc/routeforge/admin.token"), []byte(legacyToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	lab.dpkg(false, "--install", lab.packagePath("0.5.0~test2"))
 	lab.dpkg(false, "--remove", "routeforge")
 	stop()
@@ -92,8 +93,9 @@ func TestDebianPackageLifecycle(t *testing.T) {
 	if got := lab.command(lab.binary(), "-version"); !strings.Contains(got, "0.5.0~test2") {
 		t.Fatal(got)
 	}
-	if lab.token() != token {
-		t.Fatal("upgrade rotated bootstrap token")
+	legacyAfter, err := os.ReadFile(lab.path("etc/routeforge/admin.token"))
+	if err != nil || string(legacyAfter) != legacyToken {
+		t.Fatal("upgrade changed the inert legacy bootstrap token")
 	}
 	content, err := os.ReadFile(configuration)
 	if err != nil || !strings.Contains(string(content), "administrator customization") {
@@ -113,9 +115,7 @@ func TestDebianPackageLifecycle(t *testing.T) {
 	lab.requireAbsent("etc/default/routeforge", "etc/routeforge/admin.token")
 	lab.requireExists("var/lib/routeforge/routeforge.db", "var/lib/routeforge/backups")
 	lab.dpkg(true, "--install", lab.packagePath("0.5.0~test2"))
-	if lab.token() == token {
-		t.Fatal("purge/reinstall reused removed bootstrap token")
-	}
+	lab.requireAbsent("etc/routeforge/admin.token")
 	var generation int
 	if err := db.Raw("SELECT generation FROM config_state").Scan(&generation).Error; err != nil || generation != 77 {
 		t.Fatalf("retained generation=%d err=%v", generation, err)

@@ -21,7 +21,7 @@ func (l *packageLab) startAndProbe() func() {
 	}
 	address := listener.Addr().String()
 	listener.Close()
-	command := exec.Command(l.binary(), "-listen", address, "-database", l.database(), "-admin-token-file", l.path("etc/routeforge/admin.token"))
+	command := exec.Command(l.binary(), "-listen", address, "-database", l.database(), "-secret-key", l.path("etc/routeforge/secret.key"))
 	if err := command.Start(); err != nil {
 		l.t.Fatal(err)
 	}
@@ -64,6 +64,15 @@ func (l *packageLab) startAndProbe() func() {
 	response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		l.t.Fatal("packaged API authentication missing")
+	}
+	response, err = client.Get("http://" + address + "/api/v1/setup/status")
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), `"initialized":false`) {
+		l.t.Fatalf("packaged setup status invalid: status=%d body=%q err=%v", response.StatusCode, body, err)
 	}
 	return stop
 }

@@ -307,7 +307,7 @@ routeforge/
 
 ## 13. 里程碑
 
-> 执行进度更新：2026-09-05。**M3、M4、M5.1、M5.2、M5.3、M5.4 已完成**。已交付签名 Beta 发布入口、可重复制品、SPDX SBOM、许可证清单和安全基线审查；完整 Debian VM 生命周期演练明确不纳入当前版本验收。
+> 执行进度更新：2026-09-06。**M6–M14 已完成代码与本地自动化测试闭环，等待外部 RC 门禁**。M5.4 的签名/SBOM 发布门禁继续适用于第二阶段；按既定范围不执行完整 Debian VM 生命周期演练，新增网络能力的真实 namespace 验证、在线漏洞扫描和正式密钥签名仍是 RC 发布前门禁。
 
 | 里程碑 | 当前状态 | 已交付 | 尚未达到的退出条件 |
 |---|---|---|---|
@@ -317,6 +317,15 @@ routeforge/
 | M3：安全应用机制 | **已完成** | 冻结 ChangeSet、快照/恢复、单活互斥、真实 Linux Participant、执行 API、健康探测、重启恢复、认证会话、CSRF、结构化审计、诊断脱敏、会话失联回滚及 namespace 故障注入 | — |
 | M4：Docker 感知防火墙 | **已完成** | Docker 只读发现、Zone/PortForward 全链路、安全边界、独立恢复工厂、Docker 29.7.2 iptables/nftables 双后端生命周期及真实 TCP/UDP 回归 | — |
 | M5：Beta 与扩展基础 | **已完成** | Debian 实验包、冷维护保护、离线恢复/迁移/降级保护、dpkg-root 回归、只读冲突预检、兼容矩阵、Apache-2.0/第三方声明、可复现制品、GPG 签名/SBOM 验证和安全基线审查 | — |
+| M6：账户认证与前端架构 | **已完成** | 首次可信来源账户设置、Argon2id、登录限流、双期限会话、离线重置；Vue Router/Pinia/Naive UI、菜单、响应式双主题、ChangeSet/审计页面、Vitest/Playwright | — |
+| M7：VLAN 与有线 Guest | **主要功能完成** | 通用 NetworkSegment、schema 3 迁移、CRUD、VLAN/网桥/NM、独立 dnsmasq scope、Guest 默认隔离、Web 管理 | 真实 namespace VLAN 流量回归 |
+| M8：WireGuard | **主要功能完成** | 加密 SecretStore、只写私钥/PSK、CRUD/客户端配置、Zone/AllowedIPs 校验、NM+wg 参与者、加密快照与恢复 | 真实 WireGuard namespace 握手/流量回归 |
+| M9：IPv6 PD/RA | **主要功能完成** | schema 5、API/校验、NM/dnsmasq/nft 双栈工件、Web 页面、稳定 subnet ID 动态前缀控制器与受管 nft 集合 | 真实 PD/RA 回归 |
+| M10：PPPoE | **主要功能完成** | schema 6、只写加密密码、Ethernet/PPPoE uplink API/Web、NM keyfile 参与者、会话/地址/路由/DNS 健康检查 | 真实 PPPoE 对端回归 |
+| M11：Multi-WAN/策略路由 | **主要功能完成** | schema 7、WAN group/策略 API/Web、稳定 fwmark/路由表、conntrack 粘性、加权/主备动态 map、3/2 抖动门限与审计 | 多出口真实分布、回程与探针回归 |
+| M12：QoS/CAKE | **主要功能完成** | schema 8、每 WAN CAKE/IFB、外部 qdisc 拒绝、快照恢复、DSCP/网段/主机分类与 Web | 真实限速、IFB 清理回归 |
+| M13：性能监控 | **已完成** | CPU/内存/load/接口/conntrack/nft/WireGuard/CAKE/WAN/ChangeSet 指标，15 分钟原始与 24 小时聚合、SSE/REST/loopback Prometheus、64 MiB 上限和 Web 面板 | — |
+| M14：全阶段加固 | **代码完成，待 RC 门禁** | schema 1→9 迁移、运行态配置权威边界、离线网络秘密轮换、受管路由/QoS 删除清理、凭据注入防护、前端空值/响应式兼容、路由数据缓存、唯一 SPDX 标识、文档与全量自动化回归 | 新网络能力真实 namespace 门禁、在线漏洞源扫描与正式密钥签名 RC |
 
 ### 已完成批次：M3 安全应用闭环
 
@@ -384,9 +393,16 @@ M3 安全闭环已完成。所有改网入口必须继续通过 `ChangeSetExecut
 
 ### 第二阶段（规划）
 
-- [ ] 更新认证为首次启动账户设置，使用 Argon2id 摘要持久化密码并保留会话/CSRF 安全边界。
-- [ ] 重构前端菜单与模块导航，抽离可复用样式令牌并提供浅色/深色主题切换。
-- [ ] 按依赖顺序交付 VLAN/Guest、WireGuard、IPv6 PD/RA、PPPoE、Multi-WAN/策略路由、QoS/CAKE 和性能监控面板。
+- [x] M6：首次启动账户设置、Argon2id、会话/CSRF/限流与离线重置。
+- [x] M6：Vue Router、Pinia、Naive UI、模块菜单、设计令牌和浅色/深色主题。
+- [x] M7：VLAN/Guest 主要功能；待补真实 namespace 流量门禁。
+- [x] M8：WireGuard 主要功能；待补真实握手/流量门禁。
+- [x] M9：IPv6 PD/RA 主要功能（含动态前缀控制器）；待真实 PD/RA 门禁。
+- [x] M10：PPPoE 主要功能；待真实对端门禁。
+- [x] M11：Multi-WAN 与策略路由主要功能；待真实多出口门禁。
+- [x] M12：QoS/CAKE 主要功能；待真实 tc/IFB 门禁。
+- [x] M13：内存型性能面板、认证 REST/SSE 与 loopback Prometheus。
+- [ ] M14：完成 RC 安全/迁移/恢复收口并运行专用 Linux 网络能力门禁。
 
 ## 14. 测试与发布规划
 
