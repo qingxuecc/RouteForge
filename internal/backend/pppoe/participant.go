@@ -13,6 +13,7 @@ import (
 
 	"routeforge/internal/backend/command"
 	"routeforge/internal/backend/filetxn"
+	backendnmcli "routeforge/internal/backend/nmcli"
 	"routeforge/internal/domain"
 	"routeforge/internal/security"
 )
@@ -51,7 +52,7 @@ func NewParticipant(runner command.Runner, secrets *security.SecretStore, connec
 func (p *Participant) Name() string { return participantName }
 
 func (p *Participant) Snapshot(ctx context.Context) (json.RawMessage, error) {
-	ids, err := p.list(ctx, false)
+	connections, err := backendnmcli.ListConnectionFiles(ctx, p.runner)
 	if err != nil {
 		return nil, err
 	}
@@ -64,30 +65,26 @@ func (p *Participant) Snapshot(ctx context.Context) (json.RawMessage, error) {
 		activeSet[id] = true
 	}
 	snapshot := participantSnapshot{Profiles: []snapshotEntry{}}
-	for _, id := range ids {
-		if !strings.HasPrefix(id, connectionPrefix) {
+	for _, connection := range connections {
+		if !strings.HasPrefix(connection.ID, connectionPrefix) {
 			continue
 		}
-		output, err := p.runner.Run(ctx, "nmcli", "--escape", "no", "-g", "GENERAL.FILENAME", "connection", "show", "id", id)
-		if err != nil {
-			return nil, err
-		}
-		path := filepath.Clean(strings.TrimSpace(string(output)))
+		path := filepath.Clean(strings.TrimSpace(connection.Path))
 		if !within(p.connections, path) {
-			return nil, fmt.Errorf("PPPoE profile %s has unsafe path %q", id, path)
+			return nil, fmt.Errorf("PPPoE profile %s has unsafe path %q", connection.ID, path)
 		}
 		file, err := filetxn.Capture(path)
 		if err != nil {
 			return nil, err
 		}
 		if !file.Exists || file.Mode&0o077 != 0 {
-			return nil, fmt.Errorf("PPPoE profile %s is absent or has unsafe permissions", id)
+			return nil, fmt.Errorf("PPPoE profile %s is absent or has unsafe permissions", connection.ID)
 		}
-		envelope, err := p.secrets.Seal("pppoe-snapshot:"+id, file.Content)
+		envelope, err := p.secrets.Seal("pppoe-snapshot:"+connection.ID, file.Content)
 		if err != nil {
 			return nil, err
 		}
-		snapshot.Profiles = append(snapshot.Profiles, snapshotEntry{ID: id, Path: path, Content: envelope, Active: activeSet[id]})
+		snapshot.Profiles = append(snapshot.Profiles, snapshotEntry{ID: connection.ID, Path: path, Content: envelope, Active: activeSet[connection.ID]})
 	}
 	sort.Slice(snapshot.Profiles, func(i, j int) bool { return snapshot.Profiles[i].ID < snapshot.Profiles[j].ID })
 	return json.Marshal(snapshot)

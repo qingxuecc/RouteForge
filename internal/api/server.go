@@ -84,6 +84,11 @@ type networkSegmentApplication interface {
 	Delete(context.Context, int64, string) (int64, error)
 }
 
+type bridgeApplication interface {
+	List(context.Context) (int64, []domain.BridgeCandidate, error)
+	Adopt(context.Context, int64, string, domain.BridgeAdoptionRequest) (int64, domain.NetworkSegment, error)
+}
+
 type wireGuardApplication interface {
 	List(context.Context) (int64, []domain.WireGuardTunnel, error)
 	Create(context.Context, int64, domain.WireGuardTunnelRequest) (int64, domain.WireGuardTunnel, error)
@@ -139,6 +144,7 @@ type Server struct {
 	portForwards  portForwardApplication
 	trafficRules  trafficRuleApplication
 	segments      networkSegmentApplication
+	bridges       bridgeApplication
 	wireGuard     wireGuardApplication
 	ipv6          ipv6Application
 	uplinks       uplinkApplication
@@ -187,6 +193,10 @@ func WithTrafficRules(trafficRules trafficRuleApplication) Option {
 
 func WithNetworkSegments(segments networkSegmentApplication) Option {
 	return func(server *Server) { server.segments = segments }
+}
+
+func WithBridges(bridges bridgeApplication) Option {
+	return func(server *Server) { server.bridges = bridges }
 }
 
 func WithWireGuard(wireGuard wireGuardApplication) Option {
@@ -240,6 +250,10 @@ func (s *Server) Handler() http.Handler {
 		protected.POST("/network/segments", s.createNetworkSegment)
 		protected.PUT("/network/segments/:id", s.updateNetworkSegment)
 		protected.DELETE("/network/segments/:id", s.deleteNetworkSegment)
+	}
+	if s.bridges != nil {
+		protected.GET("/network/bridges", s.listBridges)
+		protected.POST("/network/bridges/:ifname/adopt", s.adoptBridge)
 	}
 	if s.wireGuard != nil {
 		protected.GET("/wireguard/tunnels", s.listWireGuardTunnels)

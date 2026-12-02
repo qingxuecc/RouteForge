@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sort"
 	"strings"
 
 	"routeforge/internal/backend/command"
@@ -105,6 +106,9 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 	if err != nil {
 		return nil, err
 	}
+	if err := networkmanager.ValidateProfileOwnership(ctx, f.runner, config, interfaceNames, observed); err != nil {
+		return nil, fmt.Errorf("validate NetworkManager bridge ownership: %w", err)
+	}
 	profiles, err := networkmanager.Render(networkmanager.RenderInput{Config: config, InterfaceNames: interfaceNames})
 	if err != nil {
 		return nil, err
@@ -170,7 +174,7 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 		interfaceMACs[name] = mac
 	}
 	participants := []transaction.Participant{
-		networkmanager.NewParticipantWithHealth(f.runner, f.paths.NetworkManagerConnections, profiles, networkmanager.HealthConfig{
+		networkmanager.NewParticipantWithHealthAndTakeoverMappings(f.runner, f.paths.NetworkManagerConnections, profiles, takeoverConnections(config.Segments), networkmanager.HealthConfig{
 			InterfaceMACs:       interfaceMACs,
 			LANBridge:           config.LAN.BridgeName,
 			LANCIDR:             config.LAN.CIDR,
@@ -195,6 +199,21 @@ func (f *ParticipantFactory) Build(ctx context.Context, config domain.ConfigSnap
 		dnsmasq.NewParticipantWithHealth(f.runner, f.paths.DNSMasqInclude, dnsConfig, dnsHealth),
 	)
 	return participants, nil
+}
+
+func takeoverConnections(segments []domain.NetworkSegment) []networkmanager.ConnectionTakeover {
+	seen := make(map[string]bool)
+	result := make([]networkmanager.ConnectionTakeover, 0)
+	for _, segment := range segments {
+		for _, id := range segment.TakeoverConnectionIDs {
+			if id = strings.TrimSpace(id); id != "" && !seen[id] {
+				seen[id] = true
+				result = append(result, networkmanager.ConnectionTakeover{ID: id, ReplacementID: "routeforge:bridge:" + segment.BridgeName})
+			}
+		}
+	}
+	sort.Slice(result, func(left, right int) bool { return result[left].ID < result[right].ID })
+	return result
 }
 
 func (f *ParticipantFactory) pppoeDesired(ctx context.Context, uplinks []domain.Uplink, interfaceNames map[string]string) ([]pppoe.DesiredUplink, error) {

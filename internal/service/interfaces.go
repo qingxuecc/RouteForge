@@ -49,7 +49,7 @@ func (s *InterfaceService) List(ctx context.Context) (domain.ConfigSnapshot, []d
 	views := make([]domain.InterfaceView, 0, len(observed))
 	for _, item := range observed {
 		view := domain.InterfaceView{ObservedInterface: item, BindingState: "unmanaged", AllowedActions: []string{"manage"}}
-		if item.IsLoopback || item.MAC == "" {
+		if item.IsLoopback || item.MAC == "" || isSegmentOwnedOrVirtual(item.IfName, snapshot.Segments) {
 			view.AllowedActions = []string{}
 		}
 		if managed, exists := byMAC[strings.ToLower(item.MAC)]; exists {
@@ -64,6 +64,15 @@ func (s *InterfaceService) List(ctx context.Context) (domain.ConfigSnapshot, []d
 		views = append(views, domain.InterfaceView{ObservedInterface: domain.ObservedInterface{ObservedID: "missing:" + managed.ID, MAC: managed.PermanentMAC}, Managed: &managed, BindingState: "missing", AllowedActions: []string{"unmanage", "rebind"}})
 	}
 	return snapshot, views, nil
+}
+
+func isSegmentOwnedOrVirtual(ifname string, segments []domain.NetworkSegment) bool {
+	for _, segment := range segments {
+		if segment.BridgeName == ifname {
+			return true
+		}
+	}
+	return ifname == "docker0" || strings.HasPrefix(ifname, "br-") || strings.HasPrefix(ifname, "veth") || strings.HasPrefix(ifname, "rfv")
 }
 
 func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64, observedID string, request domain.InterfaceConfigRequest) (generation int64, item domain.ManagedInterface, resultErr error) {
@@ -88,6 +97,9 @@ func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64,
 		if view.IsLoopback || view.MAC == "" {
 			return 0, domain.ManagedInterface{}, fmt.Errorf("the selected interface cannot be managed")
 		}
+		if !containsAction(view.AllowedActions, "manage") {
+			return 0, domain.ManagedInterface{}, fmt.Errorf("the selected interface is owned by a network segment or is virtual")
+		}
 		if view.Managed != nil {
 			return 0, domain.ManagedInterface{}, fmt.Errorf("the selected interface is already managed")
 		}
@@ -97,6 +109,15 @@ func (s *InterfaceService) Manage(ctx context.Context, expectedGeneration int64,
 		return generation, item, resultErr
 	}
 	return 0, domain.ManagedInterface{}, store.ErrNotFound
+}
+
+func containsAction(actions []string, expected string) bool {
+	for _, action := range actions {
+		if action == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *InterfaceService) Unmanage(ctx context.Context, expectedGeneration int64, id string) (generation int64, resultErr error) {

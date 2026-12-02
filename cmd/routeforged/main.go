@@ -15,6 +15,7 @@ import (
 	"routeforge/internal/audit"
 	"routeforge/internal/backend/command"
 	linuxbackend "routeforge/internal/backend/linux"
+	"routeforge/internal/backend/networkmanager"
 	"routeforge/internal/daemon"
 	"routeforge/internal/discovery"
 	dockerdiscovery "routeforge/internal/discovery/docker"
@@ -115,7 +116,9 @@ func run(ctx context.Context, configuration config, logger *slog.Logger) error {
 	zones := service.NewZoneService(interfaces, dockerService)
 	portForwards := service.NewPortForwardService(repository, dockerService, auditRecorder)
 	trafficRules := service.NewTrafficRuleService(repository, auditRecorder)
-	segments := service.NewNetworkSegmentService(repository, auditRecorder)
+	bridgeInspector := networkmanager.NewBridgeInspector(command.ExecRunner{}, discoverer, "/sys/class/net", configuration.networkManagerConnections)
+	bridges := service.NewBridgeService(repository, bridgeInspector, auditRecorder)
+	segments := service.NewNetworkSegmentServiceWithBridgeGuard(repository, bridges, auditRecorder)
 	wireGuard := service.NewWireGuardService(repository, secretStore, auditRecorder)
 	ipv6 := service.NewIPv6Service(repository, auditRecorder)
 	uplinks := service.NewUplinkService(repository, secretStore, auditRecorder)
@@ -154,6 +157,7 @@ func run(ctx context.Context, configuration config, logger *slog.Logger) error {
 	serverOptions = append(serverOptions, api.WithPortForwards(portForwards))
 	serverOptions = append(serverOptions, api.WithTrafficRules(trafficRules))
 	serverOptions = append(serverOptions, api.WithNetworkSegments(segments))
+	serverOptions = append(serverOptions, api.WithBridges(bridges))
 	serverOptions = append(serverOptions, api.WithWireGuard(wireGuard))
 	serverOptions = append(serverOptions, api.WithIPv6(ipv6))
 	serverOptions = append(serverOptions, api.WithUplinks(uplinks))

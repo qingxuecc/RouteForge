@@ -1,9 +1,15 @@
-import type { AdminAccountResponse, AuditEvent, ChangeSet, DockerInventory, InterfacesResponse, IPv6Config, ManageRequest, NetworkSegment, NetworkSegmentsResponse, NetworkSettings, NetworkSettingsResponse, PortForward, PortForwardRequest, PortForwardsResponse, SessionResponse, SetupStatusResponse, StatusResponse, TrafficRule, TrafficRuleRequest, TrafficRulesResponse, ValidationResult, WireGuardTunnel, WireGuardTunnelRequest, WireGuardTunnelsResponse, ZoneOverview } from './types'
+import type { AdminAccountResponse, AuditEvent, BridgeAdoptionRequest, BridgesResponse, ChangeSet, DockerInventory, InterfacesResponse, IPv6Config, ManageRequest, NetworkSegment, NetworkSegmentsResponse, NetworkSettings, NetworkSettingsResponse, PortForward, PortForwardRequest, PortForwardsResponse, SessionResponse, SetupStatusResponse, StatusResponse, TrafficRule, TrafficRuleRequest, TrafficRulesResponse, ValidationResult, WireGuardTunnel, WireGuardTunnelRequest, WireGuardTunnelsResponse, ZoneOverview } from './types'
 
 export class APIError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly body: APIErrorBody | null = null) {
     super(message)
   }
+}
+
+export interface APIErrorBody {
+  code?: string
+  message?: string
+  changeSet?: ChangeSet
 }
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -15,9 +21,9 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   }
   const response = await fetch(path, { ...options, credentials: 'same-origin', headers })
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { message?: string } | null
+    const body = (await response.json().catch(() => null)) as APIErrorBody | null
     if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('routeforge:unauthorized'))
-    throw new APIError(response.status, body?.message ?? `请求失败 (${response.status})`)
+    throw new APIError(response.status, body?.message ?? `请求失败 (${response.status})`, body)
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
 }
@@ -95,6 +101,11 @@ export const api = {
     }),
   networkSettings: () => request<NetworkSettingsResponse>('/api/v1/network/settings'),
   networkSegments: () => request<NetworkSegmentsResponse>('/api/v1/network/segments'),
+  bridges: () => request<BridgesResponse>('/api/v1/network/bridges'),
+  adoptBridge: (ifname: string, generation: number, payload: BridgeAdoptionRequest) =>
+    request<{ generation: number; segment: NetworkSegment }>(`/api/v1/network/bridges/${encodeURIComponent(ifname)}/adopt`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': String(generation) }, body: JSON.stringify(payload),
+    }),
   createNetworkSegment: (generation: number, payload: NetworkSegment) =>
     request<{ generation: number; segment: NetworkSegment }>('/api/v1/network/segments', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': String(generation) }, body: JSON.stringify(payload),

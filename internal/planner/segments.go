@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"regexp"
 	"sort"
+	"strings"
 
 	"routeforge/internal/domain"
 )
@@ -17,6 +18,7 @@ func validateSegments(config domain.ConfigSnapshot, interfaces map[string]domain
 	seenBridge := make(map[string]bool)
 	seenVLAN := make(map[string]bool)
 	seenAccess := make(map[string]bool)
+	seenTakeoverConnection := make(map[string]bool)
 	prefixes := make([]netip.Prefix, 0, len(config.Segments))
 	hasDefaultLAN := false
 
@@ -59,6 +61,16 @@ func validateSegments(config domain.ConfigSnapshot, interfaces map[string]domain
 			}
 		}
 		diagnostics = append(diagnostics, validateAttachments(path, segment, interfaces, seenVLAN, seenAccess)...)
+		for takeoverIndex, connectionID := range segment.TakeoverConnectionIDs {
+			takeoverPath := fmt.Sprintf("%s.takeoverConnectionIds.%d", path, takeoverIndex)
+			connectionID = strings.TrimSpace(connectionID)
+			if connectionID == "" || len(connectionID) > 255 || strings.HasPrefix(connectionID, "routeforge:") {
+				diagnostics = append(diagnostics, errorAt(takeoverPath, "invalid_takeover_connection", "takeover connection ID must identify an external NetworkManager profile"))
+			} else if seenTakeoverConnection[connectionID] {
+				diagnostics = append(diagnostics, errorAt(takeoverPath, "duplicate_takeover_connection", "a NetworkManager profile can be taken over by only one segment"))
+			}
+			seenTakeoverConnection[connectionID] = true
+		}
 	}
 	if !hasDefaultLAN {
 		diagnostics = append(diagnostics, errorAt("segments", "default_lan_required", "the immutable default LAN segment is required"))
@@ -112,6 +124,9 @@ func planSegments(config domain.ConfigSnapshot) []PlanStep {
 	}
 	for _, segment := range segments {
 		steps = append(steps, PlanStep{ID: "network.segment." + segment.ID, Kind: "networkmanager", Summary: "Create or update " + string(segment.Kind) + " bridge " + segment.BridgeName, Risk: "high", ResourceIDs: []string{"segment:" + segment.ID}, Reversible: true})
+		if len(segment.TakeoverConnectionIDs) > 0 {
+			steps = append(steps, PlanStep{ID: "network.segment.takeover." + segment.ID, Kind: "networkmanager", Summary: "Snapshot and replace existing NetworkManager profiles for " + segment.BridgeName, Risk: "high", ResourceIDs: append([]string(nil), segment.TakeoverConnectionIDs...), Reversible: true})
+		}
 		if segment.DHCP.Enabled {
 			steps = append(steps, PlanStep{ID: "dhcp.segment." + segment.ID, Kind: "dnsmasq", Summary: "Render DHCP/DNS for " + segment.Name, Risk: "medium", Reversible: true})
 		}

@@ -67,6 +67,17 @@ func TestManageRejectsLoopback(t *testing.T) {
 	}
 }
 
+func TestManageRejectsSegmentBridgeAndVirtualInterfaces(t *testing.T) {
+	for _, ifname := range []string{"br-lan", "docker0", "veth1234"} {
+		repository := &fakeRepository{snapshot: domain.ConfigSnapshot{Segments: []domain.NetworkSegment{{ID: "lan", BridgeName: "br-lan"}}}}
+		service := NewInterfaceService(repository, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:" + ifname, IfName: ifname, MAC: "02:00:00:00:00:01"}}})
+		_, _, err := service.Manage(context.Background(), 0, "ifname:"+ifname, domain.InterfaceConfigRequest{DisplayName: ifname, Purpose: domain.PurposeSegmentPort, IPv4: domain.IPv4Config{Method: domain.IPv4None}})
+		if err == nil {
+			t.Fatalf("expected %s to be rejected by generic interface management", ifname)
+		}
+	}
+}
+
 func TestListRepresentsUnavailableActionsAsEmptyArray(t *testing.T) {
 	service := NewInterfaceService(&fakeRepository{}, fakeDiscoverer{interfaces: []domain.ObservedInterface{{ObservedID: "ifname:lo", IfName: "lo", IsLoopback: true}}})
 	_, views, err := service.List(context.Background())

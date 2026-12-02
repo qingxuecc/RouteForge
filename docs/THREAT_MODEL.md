@@ -35,6 +35,7 @@
 | WireGuard key loss or substitution | Root-only external master key, purpose-bound authenticated encryption, backup key-ID matching, no private-key read API |
 | Draft configuration affecting runtime controllers | WAN and IPv6 controllers consume only a pending-confirmation or last-confirmed frozen ChangeSet and pause during apply/rollback |
 | Multi-WAN route/qdisc ownership collision | Reserved deterministic route slots, protocol tagging, dedicated IFB aliases, external-object preflight refusal and snapshot restoration |
+| Existing bridge takeover damages connectivity | Fresh sysfs/NetworkManager discovery, server-issued takeover authorization, atomic reverse modelling, keyfile path/mode validation, ChangeSet snapshot and active-profile restoration |
 
 ## Residual risk
 

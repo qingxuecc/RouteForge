@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { APIError, api } from '../api'
 import { usePortForwards } from '../composables/usePortForwards'
 import { useTrafficRules } from '../composables/useTrafficRules'
-import type { ChangeSet, DockerInventory, InterfaceView, IPv6Config, ManageRequest, NetworkSegment, NetworkSettings, StatusResponse, ValidationResult, WireGuardTunnel, WireGuardTunnelRequest, ZoneOverview } from '../types'
+import type { BridgeAdoptionRequest, BridgeCandidate, ChangeSet, DockerInventory, InterfaceView, IPv6Config, ManageRequest, NetworkSegment, NetworkSettings, StatusResponse, ValidationResult, WireGuardTunnel, WireGuardTunnelRequest, ZoneOverview } from '../types'
 import { cloneModel } from '../utils/clone'
 import { useAuthStore } from './auth'
 
@@ -26,6 +26,7 @@ export const useNetworkStore = defineStore('network', () => {
   const zoneOverview = ref<ZoneOverview | null>(null)
   const settings = ref<NetworkSettings>(defaultSettings())
   const segments = ref<NetworkSegment[]>([])
+  const bridges = ref<BridgeCandidate[]>([])
   const wireGuardTunnels = ref<WireGuardTunnel[]>([])
   const ipv6 = ref<IPv6Config>({ wan: { mode: 'disabled' }, segments: [] })
   const validation = ref<ValidationResult | null>(null)
@@ -60,8 +61,8 @@ export const useNetworkStore = defineStore('network', () => {
     loading.value = true
     message.value = ''
     try {
-      const [nextStatus, nextInterfaces, nextSettings, nextSegments, nextWireGuard, nextIPv6, nextDocker, nextZones] = await Promise.all([
-        api.status(), api.interfaces(), api.networkSettings(), api.networkSegments(), api.wireGuardTunnels(), api.ipv6(), discoverDocker(), api.zones().catch(() => null), portForwardState.load(), trafficRuleState.load(),
+      const [nextStatus, nextInterfaces, nextSettings, nextSegments, nextBridges, nextWireGuard, nextIPv6, nextDocker, nextZones] = await Promise.all([
+        api.status(), api.interfaces(), api.networkSettings(), api.networkSegments(), api.bridges(), api.wireGuardTunnels(), api.ipv6(), discoverDocker(), api.zones().catch(() => null), portForwardState.load(), trafficRuleState.load(),
       ])
       status.value = nextStatus
       interfaces.value = nextInterfaces.items.map((item) => ({
@@ -73,6 +74,7 @@ export const useNetworkStore = defineStore('network', () => {
       generation.value = nextInterfaces.generation
       settings.value = { lan: nextSettings.lan, dhcp: nextSettings.dhcp, forwarding: nextSettings.forwarding }
       segments.value = nextSegments.items
+      bridges.value = nextBridges.items ?? []
       wireGuardTunnels.value = nextWireGuard.items
       ipv6.value = nextIPv6.ipv6
       dockerInventory.value = nextDocker
@@ -133,6 +135,22 @@ export const useNetworkStore = defineStore('network', () => {
       message.value = '网段已从草稿删除。'
     } catch (error) {
       message.value = error instanceof Error ? error.message : '删除网段失败'
+    } finally {
+      submitting.value = false
+    }
+  }
+
+  async function adoptBridge(ifname: string, request: BridgeAdoptionRequest): Promise<void> {
+    submitting.value = true
+    message.value = ''
+    try {
+      const response = await api.adoptBridge(ifname, generation.value, request)
+      generation.value = response.generation
+      await load()
+      message.value = `网桥 ${ifname} 已反向生成 RouteForge 草稿；创建并应用 ChangeSet 后才会接管 NetworkManager 配置。`
+    } catch (error) {
+      message.value = error instanceof Error ? error.message : '导入网桥失败'
+      throw error
     } finally {
       submitting.value = false
     }
@@ -206,9 +224,16 @@ export const useNetworkStore = defineStore('network', () => {
       if (status.value) status.value.activeChangeSet = next.state === 'pending_confirmation' ? next : null
       message.value = action === 'apply' ? '主机变更已应用；请在截止时间前确认，否则系统将自动回滚。' : action === 'confirm' ? 'ChangeSet 已确认。' : 'ChangeSet 已回滚。'
     } catch (error) {
-      message.value = error instanceof Error ? error.message : 'ChangeSet 操作失败'
+      const failedChangeSet = error instanceof APIError ? error.body?.changeSet : undefined
+      const failureMessage = failedChangeSet?.failure
+        ? `ChangeSet 操作失败：${failedChangeSet.failure}`
+        : error instanceof Error ? error.message : 'ChangeSet 操作失败'
       await load()
-      throw error
+      if (failedChangeSet) {
+        frozenChangeSet.value = failedChangeSet
+        if (status.value) status.value.activeChangeSet = failedChangeSet.state === 'pending_confirmation' ? failedChangeSet : null
+      }
+      message.value = failureMessage
     } finally { submitting.value = false }
   }
 
@@ -241,6 +266,7 @@ export const useNetworkStore = defineStore('network', () => {
     dockerInventory.value = null
     zoneOverview.value = null
     segments.value = []
+    bridges.value = []
     wireGuardTunnels.value = []
     ipv6.value = { wan: { mode: 'disabled' }, segments: [] }
     portForwardState.clear()
@@ -248,11 +274,11 @@ export const useNetworkStore = defineStore('network', () => {
   }
 
   return {
-    interfaces, status, generation, loading, submitting, message, dockerInventory, zoneOverview, settings, segments, wireGuardTunnels, ipv6,
+    interfaces, status, generation, loading, submitting, message, dockerInventory, zoneOverview, settings, segments, bridges, wireGuardTunnels, ipv6,
     validation, frozenChangeSet, managed, available, needsAttention, lanPortCandidates,
     portForwards: portForwardState.items, portForwardManager: portForwardState.manager,
     trafficRules: trafficRuleState.items, trafficRuleManager: trafficRuleState.manager,
-    load, saveNetwork, saveSegment, removeSegment, saveWireGuard, removeWireGuard, saveIPv6, previewPlan, freezeChangeSet, executeChangeSet, manage, unmanage, clear,
+    load, saveNetwork, saveSegment, removeSegment, adoptBridge, saveWireGuard, removeWireGuard, saveIPv6, previewPlan, freezeChangeSet, executeChangeSet, manage, unmanage, clear,
     savePortForward: portForwardState.save, removePortForward: portForwardState.remove,
     saveTrafficRule: trafficRuleState.save, removeTrafficRule: trafficRuleState.remove,
   }

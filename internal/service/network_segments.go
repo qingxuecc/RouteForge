@@ -19,8 +19,13 @@ type NetworkSegmentRepository interface {
 }
 
 type NetworkSegmentService struct {
-	repository NetworkSegmentRepository
-	audit      AuditRecorder
+	repository  NetworkSegmentRepository
+	bridgeGuard BridgeSegmentGuard
+	audit       AuditRecorder
+}
+
+type BridgeSegmentGuard interface {
+	ValidateSegment(context.Context, domain.ConfigSnapshot, domain.NetworkSegment) error
 }
 
 func NewNetworkSegmentService(repository NetworkSegmentRepository, audit ...AuditRecorder) *NetworkSegmentService {
@@ -31,6 +36,12 @@ func NewNetworkSegmentService(repository NetworkSegmentRepository, audit ...Audi
 	return service
 }
 
+func NewNetworkSegmentServiceWithBridgeGuard(repository NetworkSegmentRepository, guard BridgeSegmentGuard, audit ...AuditRecorder) *NetworkSegmentService {
+	service := NewNetworkSegmentService(repository, audit...)
+	service.bridgeGuard = guard
+	return service
+}
+
 func (s *NetworkSegmentService) List(ctx context.Context) (int64, []domain.NetworkSegment, error) {
 	snapshot, err := s.repository.Snapshot(ctx)
 	return snapshot.Generation, snapshot.Segments, err
@@ -38,6 +49,9 @@ func (s *NetworkSegmentService) List(ctx context.Context) (int64, []domain.Netwo
 
 func (s *NetworkSegmentService) Create(ctx context.Context, generation int64, segment domain.NetworkSegment) (next int64, result domain.NetworkSegment, resultErr error) {
 	segment.ID = strings.TrimSpace(segment.ID)
+	// Takeover authorization can only be minted by BridgeService after fresh
+	// discovery; never trust it on the regular segment endpoint.
+	segment.TakeoverConnectionIDs = nil
 	defer func() {
 		recordConfigAudit(s.audit, ctx, "network_segment.create", "network_segment", segment.ID, generation, next, resultErr)
 	}()
@@ -58,6 +72,11 @@ func (s *NetworkSegmentService) Create(ctx context.Context, generation int64, se
 	if err := validateSegmentDraft(snapshot); err != nil {
 		return 0, result, err
 	}
+	if s.bridgeGuard != nil {
+		if err := s.bridgeGuard.ValidateSegment(ctx, snapshot, segment); err != nil {
+			return 0, result, err
+		}
+	}
 	next, resultErr = s.repository.CreateNetworkSegment(ctx, generation, segment)
 	return next, segment, resultErr
 }
@@ -76,8 +95,14 @@ func (s *NetworkSegmentService) Update(ctx context.Context, generation int64, id
 	found := false
 	for index := range snapshot.Segments {
 		if snapshot.Segments[index].ID == id {
+			existing := snapshot.Segments[index]
 			segment.ID = id
 			segment.Name = strings.TrimSpace(segment.Name)
+			if segment.BridgeName == existing.BridgeName {
+				segment.TakeoverConnectionIDs = append([]string(nil), existing.TakeoverConnectionIDs...)
+			} else {
+				segment.TakeoverConnectionIDs = nil
+			}
 			snapshot.Segments[index] = segment
 			found = true
 			break
@@ -91,6 +116,11 @@ func (s *NetworkSegmentService) Update(ctx context.Context, generation int64, id
 	}
 	if err := validateSegmentDraft(snapshot); err != nil {
 		return 0, result, err
+	}
+	if s.bridgeGuard != nil {
+		if err := s.bridgeGuard.ValidateSegment(ctx, snapshot, segment); err != nil {
+			return 0, result, err
+		}
 	}
 	next, resultErr = s.repository.UpdateNetworkSegment(ctx, generation, segment)
 	return next, segment, resultErr

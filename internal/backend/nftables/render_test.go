@@ -20,7 +20,7 @@ func TestRenderBuildsDockerAwareDefaultDenyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, expected := range []string{
-		`iifname "br-lan" drop comment "routeforge:zone-lan-input-deny"`,
+		`iifname "br-lan" accept comment "routeforge:zone-lan-input-accept"`,
 		`iifname "br-lan" oifname { "br-abcdef012345", "docker0" } accept comment "routeforge:zone-lan-docker"`,
 		`iifname { "br-abcdef012345", "docker0" } oifname "enp1s0" accept comment "routeforge:zone-docker-wan"`,
 		`iifname { "br-abcdef012345", "docker0" } oifname "br-lan" drop comment "routeforge:zone-docker-lan-deny"`,
@@ -33,6 +33,31 @@ func TestRenderBuildsDockerAwareDefaultDenyRules(t *testing.T) {
 	}
 	if strings.Contains(rules, "flush ruleset") || strings.Contains(rules, "table ip docker") || strings.Contains(rules, "masquerade comment \"routeforge:docker") {
 		t.Fatalf("rules cross the Docker ownership boundary:\n%s", rules)
+	}
+}
+
+func TestRenderAllowsLANAccessToRouterByDefault(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "wan0",
+		TrafficRules: []domain.TrafficRule{{
+			ID: "block-lan-ssh", Name: "Block LAN SSH", Enabled: true, Priority: 10, Family: domain.TrafficFamilyAny,
+			Protocol: domain.TrafficProtocolTCP, SourceZone: domain.ZoneLAN, DestinationZone: domain.ZoneDevice,
+			DestinationPort: 22, Action: domain.TrafficActionDrop,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rules, `iifname "br-lan" accept comment "routeforge:zone-lan-input-accept"`) {
+		t.Fatalf("LAN-to-router default allow is missing:\n%s", rules)
+	}
+	if strings.Contains(rules, `routeforge:zone-lan-input-deny`) {
+		t.Fatalf("LAN-to-router traffic is still denied:\n%s", rules)
+	}
+	customDeny := `iifname "br-lan" tcp dport 22 drop comment "routeforge:traffic-rule:block-lan-ssh"`
+	defaultAllow := `iifname "br-lan" accept comment "routeforge:zone-lan-input-accept"`
+	if !strings.Contains(rules, customDeny) || strings.Index(rules, customDeny) > strings.Index(rules, defaultAllow) {
+		t.Fatalf("explicit LAN-to-router rule does not precede the default allow:\n%s", rules)
 	}
 }
 
@@ -135,6 +160,31 @@ func TestRenderProtectsManagedBoundariesWithoutDockerDiscovery(t *testing.T) {
 	}
 	if strings.Count(rules, "policy accept;") != 3 {
 		t.Fatal("unmanaged-to-unmanaged traffic must retain host policy")
+	}
+}
+
+func TestRenderAllowsWANIPv6ControlTrafficBeforeDefaultDeny(t *testing.T) {
+	rules, err := Render(RenderInput{
+		LAN: domain.LANConfig{BridgeName: "br-lan", CIDR: "10.10.1.1/24"}, WANIfName: "wan0",
+		TrafficRules: []domain.TrafficRule{{
+			ID: "allow-ss", Name: "allow-ss", Enabled: true, Priority: 100, Family: domain.TrafficFamilyAny,
+			Protocol: domain.TrafficProtocolTCP, SourceZone: domain.ZoneWAN, DestinationZone: domain.ZoneDevice,
+			DestinationPort: 8388, Action: domain.TrafficActionAccept,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{
+		`iifname "wan0" meta l4proto ipv6-icmp icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "routeforge:wan-essential-icmpv6"`,
+		`iifname "wan0" meta nfproto ipv6 udp sport 547 udp dport 546 accept comment "routeforge:wan-dhcpv6-client"`,
+	} {
+		if !strings.Contains(rules, rule) {
+			t.Fatalf("missing WAN IPv6 control rule %q:\n%s", rule, rules)
+		}
+		if strings.Index(rules, rule) > strings.Index(rules, `routeforge:zone-wan-input-deny`) {
+			t.Fatalf("WAN IPv6 control rule follows the default deny:\n%s", rules)
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"routeforge/internal/backend/filetxn"
+	backendnmcli "routeforge/internal/backend/nmcli"
 )
 
 type participantSnapshot struct {
@@ -23,7 +24,7 @@ type profileSnapshot struct {
 }
 
 func (p *Participant) Snapshot(ctx context.Context) (json.RawMessage, error) {
-	names, err := listConnectionNames(ctx, p.runner, false)
+	connections, err := backendnmcli.ListConnectionFiles(ctx, p.runner)
 	if err != nil {
 		return nil, err
 	}
@@ -32,27 +33,34 @@ func (p *Participant) Snapshot(ctx context.Context) (json.RawMessage, error) {
 		return nil, err
 	}
 	active := stringSet(activeNames)
-	snapshot := participantSnapshot{Profiles: make([]profileSnapshot, 0, len(names))}
-	for _, id := range names {
-		if !ownsConnection(id) {
+	snapshot := participantSnapshot{Profiles: make([]profileSnapshot, 0, len(connections))}
+	capturedTakeovers := make(map[string]bool, len(p.takeoverConnections))
+	existingConnections := make(map[string]bool, len(connections))
+	for _, connection := range connections {
+		existingConnections[connection.ID] = true
+		if !p.snapshotsConnection(connection.ID) {
 			continue
 		}
-		output, err := p.runner.Run(ctx, "nmcli", "--escape", "no", "-g", "GENERAL.FILENAME", "connection", "show", "id", id)
-		if err != nil {
-			return nil, fmt.Errorf("find keyfile for %s: %w", id, err)
-		}
-		path := filepath.Clean(strings.TrimSpace(string(output)))
+		path := filepath.Clean(strings.TrimSpace(connection.Path))
 		if path == "." || !withinDirectory(p.connectionsDirectory, path) {
-			return nil, fmt.Errorf("connection %s returned unsafe keyfile path %q", id, path)
+			return nil, fmt.Errorf("connection %s returned unsafe keyfile path %q", connection.ID, path)
 		}
 		file, err := filetxn.Capture(path)
 		if err != nil {
-			return nil, fmt.Errorf("snapshot connection %s: %w", id, err)
+			return nil, fmt.Errorf("snapshot connection %s: %w", connection.ID, err)
 		}
 		if !file.Exists {
-			return nil, fmt.Errorf("connection %s keyfile %s does not exist", id, path)
+			return nil, fmt.Errorf("connection %s keyfile %s does not exist", connection.ID, path)
 		}
-		snapshot.Profiles = append(snapshot.Profiles, profileSnapshot{ID: id, Path: path, Active: active[id], File: file})
+		snapshot.Profiles = append(snapshot.Profiles, profileSnapshot{ID: connection.ID, Path: path, Active: active[connection.ID], File: file})
+		if _, takeover := p.takeoverConnections[connection.ID]; takeover {
+			capturedTakeovers[connection.ID] = true
+		}
+	}
+	for id, replacementID := range p.takeoverConnections {
+		if !capturedTakeovers[id] && (replacementID == "" || !existingConnections[replacementID]) {
+			return nil, fmt.Errorf("adopted NetworkManager connection %s no longer exists", id)
+		}
 	}
 	sort.Slice(snapshot.Profiles, func(i, j int) bool { return snapshot.Profiles[i].ID < snapshot.Profiles[j].ID })
 	if err := p.validateSnapshot(snapshot); err != nil {
@@ -75,7 +83,7 @@ func (p *Participant) Restore(ctx context.Context, raw json.RawMessage) error {
 		return fmt.Errorf("list current NetworkManager connections before restore: %w", err)
 	}
 	for _, id := range current {
-		if !ownsConnection(id) {
+		if !p.snapshotsConnection(id) {
 			continue
 		}
 		if _, err := p.runner.Run(ctx, "nmcli", "connection", "delete", "id", id); err != nil {
@@ -106,7 +114,7 @@ func (p *Participant) validateSnapshot(snapshot participantSnapshot) error {
 	paths := make(map[string]bool, len(snapshot.Profiles))
 	for _, profile := range snapshot.Profiles {
 		path := filepath.Clean(profile.Path)
-		if !ownsConnection(profile.ID) || !withinDirectory(p.connectionsDirectory, path) {
+		if !p.snapshotsConnection(profile.ID) || !withinDirectory(p.connectionsDirectory, path) {
 			return fmt.Errorf("snapshot contains unsafe connection %q at %q", profile.ID, profile.Path)
 		}
 		if ids[profile.ID] || paths[path] {

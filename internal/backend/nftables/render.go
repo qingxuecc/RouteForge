@@ -133,7 +133,17 @@ table ip routeforge_nat {
     oifname %[5]s ip saddr %[6]s masquerade comment "routeforge:lan-masquerade"
   }
 }
-%[7]s`, trafficInput+renderSegmentInputRules(segments)+renderWireGuardInputRules(input.WireGuard, wanNames), renderWANInputDeny(wanNames), forwardRules, prerouting, nftInterfaceExpression(wanNames), nftAddressExpression(masqueradePrefixes), policyTable), nil
+%[7]s`, renderWANIPv6InputRules(wanNames)+trafficInput+renderSegmentInputRules(segments)+renderWireGuardInputRules(input.WireGuard, wanNames), renderWANInputDeny(wanNames), forwardRules, prerouting, nftInterfaceExpression(wanNames), nftAddressExpression(masqueradePrefixes), policyTable), nil
+}
+
+func renderWANIPv6InputRules(wanNames []string) string {
+	const essentialTypes = "{ destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert }"
+	var result strings.Builder
+	for _, wan := range wanNames {
+		result.WriteString(fmt.Sprintf("    iifname %q meta l4proto ipv6-icmp icmpv6 type %s accept comment %q\n", wan, essentialTypes, "routeforge:wan-essential-icmpv6"))
+		result.WriteString(fmt.Sprintf("    iifname %q meta nfproto ipv6 udp sport 547 udp dport 546 accept comment %q\n", wan, "routeforge:wan-dhcpv6-client"))
+	}
+	return result.String()
 }
 
 func renderWireGuardInputRules(tunnels []domain.WireGuardTunnel, wanNames []string) string {
@@ -220,14 +230,16 @@ func normalizedSegments(input RenderInput) (domain.LANConfig, []domain.NetworkSe
 func renderSegmentInputRules(segments []domain.NetworkSegment) string {
 	var result strings.Builder
 	for _, segment := range segments {
+		if segment.Kind == domain.SegmentLAN {
+			result.WriteString(fmt.Sprintf("    iifname %q accept comment %q\n", segment.BridgeName, "routeforge:zone-lan-input-accept"))
+			continue
+		}
 		zone := string(segment.Kind)
 		result.WriteString(fmt.Sprintf("    iifname %q meta l4proto ipv6-icmp accept comment %q\n", segment.BridgeName, "routeforge:"+segment.ID+"-icmpv6"))
 		result.WriteString(fmt.Sprintf("    iifname %q udp dport { 53, 67 } accept comment %q\n", segment.BridgeName, "routeforge:"+segment.ID+"-services-udp"))
 		if segment.Kind == domain.SegmentGuest {
 			result.WriteString(fmt.Sprintf("    iifname %q tcp dport 53 accept comment %q\n", segment.BridgeName, "routeforge:"+segment.ID+"-dns-tcp"))
 			result.WriteString(fmt.Sprintf("    iifname %q ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept comment %q\n", segment.BridgeName, "routeforge:"+segment.ID+"-icmp"))
-		} else {
-			result.WriteString(fmt.Sprintf("    iifname %q tcp dport { 53, 80, 443 } accept comment %q\n", segment.BridgeName, "routeforge:"+segment.ID+"-services-tcp"))
 		}
 		result.WriteString(fmt.Sprintf("    iifname %q drop comment %q\n", segment.BridgeName, "routeforge:zone-"+zone+"-input-deny"))
 	}

@@ -34,11 +34,12 @@ type SegmentAttachment struct {
 // NetworkSegment is the common routed-network model used by LAN and wired
 // guest networks. The default LAN has ID "lan" and cannot be removed.
 type NetworkSegment struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Kind        SegmentKind         `json:"kind"`
-	BridgeName  string              `json:"bridgeName"`
-	IPv4CIDR    string              `json:"ipv4Cidr"`
-	DHCP        DHCPConfig          `json:"dhcp"`
-	Attachments []SegmentAttachment `json:"attachments"`
+	ID                    string              `json:"id"`
+	Name                  string              `json:"name"`
+	Kind                  SegmentKind         `json:"kind"`
+	BridgeName            string              `json:"bridgeName"`
+	IPv4CIDR              string              `json:"ipv4Cidr"`
+	DHCP                  DHCPConfig          `json:"dhcp"`
+	Attachments           []SegmentAttachment `json:"attachments"`
+	TakeoverConnectionIDs []string            `json:"takeoverConnectionIds,omitempty"`
 }

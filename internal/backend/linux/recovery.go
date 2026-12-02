@@ -37,6 +37,12 @@ func (f *ParticipantFactory) BuildForConfigRestore(ctx context.Context, config d
 	if err != nil {
 		return participants, err
 	}
+	// The durable snapshot may contain external NetworkManager profiles which
+	// were explicitly adopted by this frozen configuration. Preserve that
+	// authorization for validation and restoration after a daemon restart.
+	participants[0] = networkmanager.NewParticipantWithHealthAndTakeoverMappings(
+		f.runner, f.paths.NetworkManagerConnections, nil, takeoverConnections(config.Segments), networkmanager.HealthConfig{},
+	)
 	hasPPPoE := false
 	for _, uplink := range config.Uplinks {
 		if uplink.Type == domain.UplinkPPPoE {

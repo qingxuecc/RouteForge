@@ -37,7 +37,7 @@ func (s *ZoneService) List(ctx context.Context) (domain.ZoneOverview, error) {
 
 func buildZoneOverview(config domain.ConfigSnapshot, interfaces []domain.InterfaceView, inventory domain.DockerInventory) domain.ZoneOverview {
 	observedNames := observedInterfaceNames(interfaces)
-	lan := domain.Zone{ID: domain.ZoneLAN, Name: "LAN", InputPolicy: domain.ZoneInputRestricted, Members: []domain.ZoneMember{}}
+	lan := domain.Zone{ID: domain.ZoneLAN, Name: "LAN", InputPolicy: domain.ZoneInputAccept, Members: []domain.ZoneMember{}}
 	guest := domain.Zone{ID: domain.ZoneGuest, Name: "Guest", InputPolicy: domain.ZoneInputRestricted, Members: []domain.ZoneMember{}}
 	if len(config.Segments) == 0 {
 		lan.Members = append(lan.Members, segmentZoneMember(domain.NetworkSegment{ID: "lan", Name: "LAN", BridgeName: config.LAN.BridgeName, IPv4CIDR: config.LAN.CIDR}))

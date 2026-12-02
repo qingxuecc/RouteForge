@@ -16,6 +16,7 @@ type Participant struct {
 	applier              Applier
 	connectionsDirectory string
 	profiles             []Profile
+	takeoverConnections  map[string]string
 	health               HealthConfig
 }
 
@@ -24,8 +25,31 @@ func NewParticipant(runner command.Runner, connectionsDirectory string, profiles
 }
 
 func NewParticipantWithHealth(runner command.Runner, connectionsDirectory string, profiles []Profile, health HealthConfig) *Participant {
+	return NewParticipantWithHealthAndTakeovers(runner, connectionsDirectory, profiles, nil, health)
+}
+
+func NewParticipantWithHealthAndTakeovers(runner command.Runner, connectionsDirectory string, profiles []Profile, takeoverConnectionIDs []string, health HealthConfig) *Participant {
+	takeovers := make([]ConnectionTakeover, 0, len(takeoverConnectionIDs))
+	for _, id := range takeoverConnectionIDs {
+		takeovers = append(takeovers, ConnectionTakeover{ID: id})
+	}
+	return NewParticipantWithHealthAndTakeoverMappings(runner, connectionsDirectory, profiles, takeovers, health)
+}
+
+type ConnectionTakeover struct {
+	ID            string
+	ReplacementID string
+}
+
+func NewParticipantWithHealthAndTakeoverMappings(runner command.Runner, connectionsDirectory string, profiles []Profile, takeoverMappings []ConnectionTakeover, health HealthConfig) *Participant {
 	health.InterfaceMACs = cloneStrings(health.InterfaceMACs)
-	return &Participant{runner: runner, applier: NewApplier(runner), connectionsDirectory: filepath.Clean(connectionsDirectory), profiles: append([]Profile(nil), profiles...), health: health}
+	takeovers := make(map[string]string, len(takeoverMappings))
+	for _, takeover := range takeoverMappings {
+		if id := strings.TrimSpace(takeover.ID); id != "" {
+			takeovers[id] = strings.TrimSpace(takeover.ReplacementID)
+		}
+	}
+	return &Participant{runner: runner, applier: NewApplier(runner), connectionsDirectory: filepath.Clean(connectionsDirectory), profiles: append([]Profile(nil), profiles...), takeoverConnections: takeovers, health: health}
 }
 
 func (p *Participant) Name() string { return participantName }
@@ -40,6 +64,12 @@ func (p *Participant) Apply(ctx context.Context) error {
 		desired[profile.ID] = true
 	}
 	for _, id := range existing {
+		if _, takeover := p.takeoverConnections[id]; takeover {
+			if _, err := p.runner.Run(ctx, "nmcli", "connection", "delete", "id", id); err != nil {
+				return fmt.Errorf("delete adopted connection %s: %w", id, err)
+			}
+			continue
+		}
 		if ownsConnection(id) && !desired[id] {
 			if _, err := p.runner.Run(ctx, "nmcli", "connection", "delete", "id", id); err != nil {
 				return fmt.Errorf("delete obsolete connection %s: %w", id, err)
@@ -47,6 +77,11 @@ func (p *Participant) Apply(ctx context.Context) error {
 		}
 	}
 	return p.applier.Apply(ctx, p.profiles)
+}
+
+func (p *Participant) snapshotsConnection(id string) bool {
+	_, takeover := p.takeoverConnections[id]
+	return ownsConnection(id) || takeover
 }
 
 func ownsConnection(id string) bool {

@@ -8,6 +8,8 @@ M5.3 已完成只读安装前预检、兼容矩阵和部署边界说明；完整
 
 接口纳管和网络设置仍只写入本地 SQLite 草稿；创建 ChangeSet 只冻结经验证的配置与计划。只有认证管理会话显式调用 ChangeSet `apply` 端点，才会通过安全事务修改 NetworkManager、nftables、dnsmasq 和 sysctl，并进入默认 60 秒确认窗口。确认仅能由发起应用的会话完成；会话中断、确认超时或主动回滚都会恢复持久化快照。
 
+LAN、VLAN 与 Guest 页面支持创建和更新网桥、设置 LAN 地址、增减物理端口及配置独立 DHCP/DNS scope。现有 NetworkManager 网桥必须通过页面的“导入配置”反向生成对象；系统会先报告地址、端口用途和连接 profile 冲突。获准接管的外部 keyfile 会进入 ChangeSet 快照，失败或超时恢复原配置。详细边界见 [网桥管理](docs/BRIDGE_MANAGEMENT.md)。
+
 后端使用 Gin 提供 HTTP API，数据访问统一通过 GORM；SQLite dialect 基于 `modernc.org/sqlite` 的纯 Go 实现，因此发布构建仍支持 `CGO_ENABLED=0` 和单二进制交叉编译。
 
 ## 构建并运行单二进制
@@ -110,6 +112,7 @@ M5.4 Beta 发布入口为 `scripts/release.sh`，需要发布机外部注入的 
 - `POST /api/v1/interfaces/{id}/unmanage`（需要 `If-Match`）
 - `GET/PUT /api/v1/network/settings`（`PUT` 需要 `If-Match`）
 - `GET/POST /api/v1/network/segments`、`PUT/DELETE /api/v1/network/segments/{id}`（LAN/VLAN/Guest 草稿）
+- `GET /api/v1/network/bridges`、`POST /api/v1/network/bridges/{ifname}/adopt`（现有网桥发现、冲突报告与反向建模；导入需要 `If-Match`）
 - `GET/POST /api/v1/wireguard/tunnels`、`PUT/DELETE /api/v1/wireguard/tunnels/{id}`
 - `POST /api/v1/wireguard/tunnels/{id}/clients`（只返回一次含客户端私钥的配置，`no-store`）
 - `GET/PUT /api/v1/network/ipv6`（IPv6 PD/静态前缀与网段 RA/DHCPv6）

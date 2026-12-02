@@ -10,6 +10,58 @@ import (
 	"routeforge/internal/domain"
 )
 
+// AdoptNetworkBridge atomically records newly discovered physical ports and
+// creates or updates the reverse-modelled segment. A single generation bump
+// ensures a ChangeSet can never observe only half of an adoption.
+func (r *SQLiteRepository) AdoptNetworkBridge(ctx context.Context, expectedGeneration int64, segment domain.NetworkSegment, interfaces []domain.ManagedInterface) (int64, error) {
+	next := expectedGeneration + 1
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requireGeneration(tx, expectedGeneration); err != nil {
+			return err
+		}
+		if err := requireNoActiveChangeSet(tx); err != nil {
+			return err
+		}
+		for _, item := range interfaces {
+			record, err := managedInterfaceRecordFromDomain(item)
+			if err != nil {
+				return err
+			}
+			if err := tx.Create(&record).Error; err != nil {
+				return err
+			}
+		}
+		raw, err := json.Marshal(segment)
+		if err != nil {
+			return err
+		}
+		record := networkSegmentRecord{ID: segment.ID, Kind: string(segment.Kind), BridgeName: segment.BridgeName, Content: string(raw)}
+		var count int64
+		if err := tx.Model(&networkSegmentRecord{}).Where("id = ?", segment.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			if err := tx.Create(&record).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&networkSegmentRecord{}).Where("id = ?", segment.ID).Updates(map[string]any{
+			"kind": record.Kind, "bridge_name": record.BridgeName, "content": record.Content,
+		}).Error; err != nil {
+			return err
+		}
+		if segment.ID == "lan" {
+			if segment.Kind != domain.SegmentLAN {
+				return ErrDefaultSegment
+			}
+			if err := updateLegacyLANAdapter(tx, segment); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&configStateRecord{}).Where("id = ?", 1).Update("generation", next).Error
+	})
+	return next, err
+}
+
 func (r *SQLiteRepository) CreateNetworkSegment(ctx context.Context, expectedGeneration int64, segment domain.NetworkSegment) (int64, error) {
 	return r.writeNetworkSegment(ctx, expectedGeneration, segment, true)
 }

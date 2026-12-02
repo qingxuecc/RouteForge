@@ -93,7 +93,7 @@ export interface ZoneOverview {
   zones: {
     id: ZoneID
     name: string
-    inputPolicy: 'restricted' | 'host_default' | 'drop'
+    inputPolicy: 'accept' | 'restricted' | 'host_default' | 'drop'
     members: { kind: 'interface' | 'docker_network'; resourceId: string; name: string; interfaceName?: string; cidrs: string[] }[]
   }[]
   forwardPolicies: { source: ZoneID; destination: ZoneID; action: ZoneAction; reason: string }[]
@@ -222,11 +222,52 @@ export interface NetworkSegment {
   ipv4Cidr: string
   dhcp: DHCPConfig
   attachments: SegmentAttachment[]
+  takeoverConnectionIds?: string[]
 }
 
 export interface NetworkSegmentsResponse {
   generation: number
   items: NetworkSegment[]
+}
+
+export interface NetworkManagerConnection {
+  id: string
+  uuid: string
+  type: string
+  device?: string
+}
+
+export interface ObservedBridgePort { ifname: string; mac: string; mtu: number }
+export interface ObservedBridge {
+  ifname: string
+  mac: string
+  mtu: number
+  addresses: string[]
+  ports: ObservedBridgePort[]
+  connections: NetworkManagerConnection[]
+}
+export interface BridgeConflict {
+  severity: 'warning' | 'error'
+  code: string
+  resource?: string
+  message: string
+}
+export interface BridgeCandidate {
+  observed: ObservedBridge
+  ownership: 'external' | 'pending_takeover' | 'routeforge'
+  adoptable: boolean
+  configuredSegmentId?: string
+  suggestedSegment: NetworkSegment
+  takeoverConnectionIds?: string[]
+  conflicts: BridgeConflict[]
+}
+export interface BridgesResponse { generation: number; items: BridgeCandidate[] }
+export interface BridgeAdoptionRequest {
+  segmentId: string
+  name: string
+  kind: SegmentKind
+  ipv4Cidr: string
+  dhcp: DHCPConfig
 }
 
 export type WireGuardMode = 'remote_access' | 'site_to_site'

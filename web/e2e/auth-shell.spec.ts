@@ -16,6 +16,11 @@ async function mockAPI(page: Page, initialized: boolean): Promise<Map<string, nu
     else if (path === '/api/v1/interfaces') body = { generation: 3, items: [{ observedId: 'ifname:lo', ifname: 'lo', mac: '', mtu: 65536, flags: null, addresses: null, isLoopback: true, bindingState: 'unmanaged', allowedActions: null }, ...availableInterfaces] }
     else if (path === '/api/v1/network/settings') body = { generation: 3, lan: { bridgeName: 'br-lan', cidr: '10.10.1.1/24', portInterfaceIds: [] }, dhcp: { enabled: true, rangeStart: '10.10.1.100', rangeEnd: '10.10.1.200', lease: '12h', domain: 'lan', upstreamDns: [] }, forwarding: { enabled: true } }
     else if (path === '/api/v1/network/segments') body = { generation: 3, items: [{ id: 'lan', name: 'LAN', kind: 'lan', bridgeName: 'br-lan', ipv4Cidr: '10.10.1.1/24', dhcp: { enabled: true, rangeStart: '10.10.1.100', rangeEnd: '10.10.1.200', lease: '12h', domain: 'lan', upstreamDns: [] }, attachments: [] }] }
+    else if (path === '/api/v1/network/bridges') body = { generation: 3, items: [{
+      observed: { ifname: 'br-office', mac: '02:00:00:00:10:01', mtu: 1500, addresses: ['192.168.50.1/24'], ports: [{ ifname: 'enp3s0', mac: '02:00:00:00:00:03', mtu: 1500 }], connections: [{ id: 'Office LAN', uuid: 'office-bridge', type: 'bridge', device: 'br-office' }] },
+      ownership: 'external', adoptable: true, suggestedSegment: { id: 'office', name: 'br-office', kind: 'guest', bridgeName: 'br-office', ipv4Cidr: '192.168.50.1/24', dhcp: { enabled: false, rangeStart: '', rangeEnd: '', lease: '12h', domain: 'office', upstreamDns: [] }, attachments: [] },
+      takeoverConnectionIds: ['Office LAN'], conflicts: [{ severity: 'warning', code: 'networkmanager_profiles_will_be_replaced', message: '应用 ChangeSet 时将替换关联的 NetworkManager 配置' }],
+    }] }
     else if (path === '/api/v1/wireguard/tunnels') body = { generation: 3, items: [] }
     else if (path === '/api/v1/network/ipv6') body = { generation: 3, ipv6: { wan: { mode: 'disabled' }, segments: [] } }
     else if (path === '/api/v1/docker/services') body = { available: false, observedAt: new Date().toISOString(), engine: {}, networks: [], containers: [], publishedPorts: [] }
@@ -104,6 +109,19 @@ test('add interface opens a complete dialog inside the viewport', async ({ page 
 
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
+})
+
+test('existing bridge can be reviewed before generating an adoption draft', async ({ page }) => {
+  await mockAPI(page, true)
+  await page.goto('/network/lan')
+
+  await expect(page.getByRole('heading', { name: '现有网桥' })).toBeVisible()
+  await expect(page.getByText('br-office', { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: '导入配置' }).click()
+  const dialog = page.getByRole('dialog', { name: '导入 br-office' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('LAN IPv4/CIDR')).toHaveValue('192.168.50.1/24')
+  await expect(dialog.getByText(/导入端口：enp3s0/)).toBeVisible()
 })
 
 test('firewall separates traffic rules, port forwards and Zone overview', async ({ page }) => {

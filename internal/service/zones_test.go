@@ -45,6 +45,9 @@ func TestZoneServiceBuildsBuiltinZonesAndDefaultDenyMatrix(t *testing.T) {
 	if len(overview.Zones[3].Members) != 1 || overview.Zones[3].Members[0].InterfaceName != "enp1s0" {
 		t.Fatalf("WAN zone = %#v", overview.Zones[3])
 	}
+	if overview.Zones[0].InputPolicy != domain.ZoneInputAccept {
+		t.Fatalf("LAN input policy = %q, want accept", overview.Zones[0].InputPolicy)
+	}
 	assertZonePolicy(t, overview.ForwardPolicies, domain.ZoneWAN, domain.ZoneDocker, domain.ZoneActionDrop)
 	assertZonePolicy(t, overview.ForwardPolicies, domain.ZoneDocker, domain.ZoneLAN, domain.ZoneActionDrop)
 	assertZonePolicy(t, overview.ForwardPolicies, domain.ZoneLAN, domain.ZoneDocker, domain.ZoneActionAccept)

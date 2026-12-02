@@ -6,6 +6,13 @@ defineProps<{ overview: ZoneOverview | null }>()
 function actionLabel(action: ZoneAction): string {
   return action === 'accept' ? '允许' : '拒绝'
 }
+
+function inputPolicyLabel(policy: string): string {
+  if (policy === 'accept') return '允许'
+  if (policy === 'restricted') return '受限'
+  if (policy === 'drop') return '拒绝'
+  return '沿用主机策略'
+}
 </script>
 
 <template>
@@ -18,7 +25,7 @@ function actionLabel(action: ZoneAction): string {
     <template v-else>
       <div class="zone-grid">
         <article v-for="zone in overview.zones" :key="zone.id" class="zone-card">
-          <div><strong>{{ zone.name }}</strong><small>输入策略：{{ zone.inputPolicy }}</small></div>
+          <div><strong>{{ zone.name }}</strong><small>输入策略：{{ inputPolicyLabel(zone.inputPolicy) }}</small></div>
           <p v-if="zone.members.length === 0">当前无成员</p>
           <p v-for="member in zone.members" :key="`${member.kind}-${member.resourceId}`">
             {{ member.name }}<span v-if="member.interfaceName"> · {{ member.interfaceName }}</span>

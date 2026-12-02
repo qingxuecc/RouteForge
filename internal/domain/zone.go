@@ -13,6 +13,7 @@ const (
 type ZoneInputPolicy string
 
 const (
+	ZoneInputAccept      ZoneInputPolicy = "accept"
 	ZoneInputRestricted  ZoneInputPolicy = "restricted"
 	ZoneInputHostDefault ZoneInputPolicy = "host_default"
 	ZoneInputDrop        ZoneInputPolicy = "drop"
